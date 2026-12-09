@@ -84,6 +84,7 @@ a_share/data/stock_profile.csv
 workbench/data_packs/
 workbench/exports/
 workbench/tasks.jsonl
+workbench/tasks.jsonl.bak
 
 # Delivery bundles: repackaged copies of this tree plus multi-GB dataset packs.
 # The sources live in packaging/ (tracked); the bundles do not.
