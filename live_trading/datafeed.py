@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 
 COLUMN_MAP = {
-    "时间": "time", "日期": "time", "开盘": "open", "收盘": "close",
-    "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount",
+    "时间": "time", "日期": "time", "day": "time",
+    "开盘": "open", "收盘": "close", "最高": "high", "最低": "low",
+    "成交量": "volume", "成交额": "amount",
 }
 REQUIRED_COLUMNS = ("time", "open", "high", "low", "close", "volume")
 
@@ -60,6 +61,14 @@ class AkShareFeed(BaseFeed):
         self.retries = retries
         self.sleep_seconds = sleep_seconds
 
+    def _fetch_sina(self, ak: Any, symbol: str, period: int) -> pd.DataFrame:
+        """Fallback minute source: Sina.  Eastmoney throttles aggressively."""
+        code = str(symbol).zfill(6)
+        prefix = "sh" if code.startswith(("6", "9")) else ("bj" if code.startswith(("4", "8")) else "sz")
+        raw = ak.stock_zh_a_hist_min_sina(
+            symbol=f"{prefix}{code}", period=str(int(period)), adjust=self.adjust)
+        return normalize_frame(raw)
+
     def _fetch_remote(self, symbol: str, period: int, start: str, end: str) -> pd.DataFrame:
         try:
             import akshare as ak
@@ -79,7 +88,14 @@ class AkShareFeed(BaseFeed):
                 last_error = exc
                 if attempt < self.retries:
                     time.sleep(self.sleep_seconds * (attempt + 1))
-        raise RuntimeError(f"AKShare minute fetch failed for {symbol}/{period}m: {last_error}")
+        # Eastmoney is rate-limited per IP; Sina covers the same periods.
+        try:
+            return self._fetch_sina(ak, symbol, period)
+        except Exception as exc:  # noqa: BLE001 - report the fallback failure too
+            raise RuntimeError(
+                f"minute fetch failed for {symbol}/{period}m: "
+                f"eastmoney={last_error}; sina={exc}"
+            ) from exc
 
     def fetch(self, symbol: str, period: int, bars: int = 160) -> pd.DataFrame:
         code = str(symbol).zfill(6)

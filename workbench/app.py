@@ -24,6 +24,7 @@ from a_share._core import yamlio
 from workbench import paths
 from workbench.api import data as d
 from workbench.api import exports as ex
+from workbench.api import live as lv
 from workbench.api import models as m
 from workbench.api import packs, runner
 
@@ -191,6 +192,76 @@ def create_app() -> Flask:
         if task is None:
             return jsonify({"error": "task not found"}), 404
         return jsonify(task)
+
+    # ---- live trading ---------------------------------------------------
+    @app.route("/api/live/config")
+    def api_live_config():
+        try:
+            return jsonify(lv.config())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/config", methods=["POST"])
+    def api_live_config_save():
+        try:
+            return jsonify(lv.save_config(request.get_json(silent=True) or {}))
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/brokers")
+    def api_live_brokers():
+        try:
+            return jsonify(lv.brokers())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/candidates")
+    def api_live_candidates():
+        try:
+            return jsonify(lv.candidates())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/status")
+    def api_live_status():
+        try:
+            return jsonify(lv.status())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/demo", methods=["POST"])
+    def api_live_demo():
+        try:
+            return jsonify(lv.demo())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/loop/start", methods=["POST"])
+    def api_live_loop_start():
+        return jsonify(lv.loop_start())
+
+    @app.route("/api/live/loop/stop", methods=["POST"])
+    def api_live_loop_stop():
+        return jsonify(lv.loop_stop())
+
+    @app.route("/api/live/ledger/reset", methods=["POST"])
+    def api_live_ledger_reset():
+        try:
+            return jsonify(lv.reset_ledger())
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/live/exports")
+    def api_live_exports():
+        return jsonify({"files": lv.status().get("files", [])})
+
+    @app.route("/api/live/download/<path:name>")
+    def api_live_download(name):
+        try:
+            path = lv.export_path(name)
+            return send_file(path, as_attachment=True, download_name=path.name)
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
 
     # ---- data packs -----------------------------------------------------
     @app.route("/api/packs")

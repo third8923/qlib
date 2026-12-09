@@ -202,6 +202,23 @@ td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabu
 /* Heatmap */
 .heat-cell{stroke:#0d111c;stroke-width:1.5}
 
+/* Live trading */
+.live-rule{display:grid;grid-template-columns:92px 1fr 128px;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line-soft)}
+.live-rule:last-child{border-bottom:0}
+.period-boxes{display:flex;gap:7px;flex-wrap:wrap}
+.period-boxes label{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:#0b1020;font-size:11px;color:var(--txt2);cursor:pointer;font-family:var(--mono)}
+.period-boxes label:hover{border-color:var(--accent);color:var(--txt)}
+.period-boxes input{width:auto;margin:0}
+.broker-opt{display:flex;align-items:center;gap:11px;padding:11px 13px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;cursor:pointer;transition:.15s}
+.broker-opt:hover{border-color:var(--accent);background:var(--panel)}
+.broker-opt.sel{border-color:var(--accent);background:rgba(79,140,255,.08)}
+.broker-opt input{width:auto;margin:0}
+.broker-opt .meta{font-size:10.5px;color:var(--txt3);margin-top:3px}
+.compliance{padding:12px 14px;border:1px solid rgba(233,185,73,.32);border-radius:9px;background:rgba(233,185,73,.06);font-size:11.5px;color:var(--txt2);line-height:1.85}
+.compliance b{color:var(--gold)}
+.live-note{font-size:11px;color:var(--txt3);line-height:1.85}
+.live-note code{color:var(--accent)}
+
 /* Toast */
 #toast{position:fixed;bottom:24px;right:24px;z-index:99;display:flex;flex-direction:column;gap:9px}
 .toast{

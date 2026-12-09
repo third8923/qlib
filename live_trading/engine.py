@@ -15,15 +15,48 @@ from live_trading.risk import Ledger, RiskManager
 from live_trading.signals import load_candidates
 
 
+def load_ledger(cfg: dict[str, Any]) -> Ledger:
+    """Restore the local ledger from disk so UI refresh / process restart is safe."""
+    risk = cfg.get("risk", {})
+    ledger = Ledger(
+        cash=float(risk.get("initial_cash", 1_000_000)),
+        t_plus_1=bool(risk.get("t_plus_1", True)),
+    )
+    path = Path(cfg["execution"]["ledger_file"])
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            ledger.cash = float(raw.get("cash", ledger.cash))
+            ledger.initial_cash = float(raw.get("initial_cash", ledger.initial_cash))
+            ledger.t_plus_1 = bool(raw.get("t_plus_1", ledger.t_plus_1))
+            ledger.positions = dict(raw.get("positions") or {})
+            ledger.orders = list(raw.get("orders") or [])
+        except Exception:  # noqa: BLE001 - a corrupt ledger must not stop a scan
+            pass
+    return ledger
+
+
+def save_ledger(cfg: dict[str, Any], ledger: Ledger) -> str:
+    path = Path(cfg["execution"]["ledger_file"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "cash": round(ledger.cash, 2),
+        "initial_cash": round(ledger.initial_cash, 2),
+        "t_plus_1": ledger.t_plus_1,
+        "positions": ledger.positions,
+        "orders": ledger.orders,
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(path)
+
+
 class LiveTradingEngine:
     def __init__(self, cfg: dict[str, Any], *, feed: Any = None,
                  ledger: Ledger | None = None) -> None:
         self.cfg = cfg
         self.feed = feed or get_feed(cfg)
-        self.ledger = ledger or Ledger(
-            cash=float(cfg.get("risk", {}).get("initial_cash", 1_000_000)),
-            t_plus_1=bool(cfg["risk"].get("t_plus_1", True)),
-        )
+        self.ledger = ledger or load_ledger(cfg)
         self.risk = RiskManager(cfg["risk"], self.ledger)
         self.profile = load_broker_profile(cfg)
         self.broker = build_broker(cfg, self.profile, self.ledger)
@@ -125,6 +158,7 @@ class LiveTradingEngine:
             "candidates": payload["candidates"],
         })
         self._write(self.cfg["execution"]["order_export"], summary)
+        summary["ledger_file"] = save_ledger(self.cfg, self.ledger)
         return summary
 
     @staticmethod

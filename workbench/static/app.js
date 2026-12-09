@@ -107,7 +107,7 @@ async function vOverview(){
     {lbl:'超额最大回撤',v:pct(m['1day.excess_return_with_cost.max_drawdown']),foot:'越小越好',c:C.down,spark:[-.1,-.08,-.12,-.06,-.04,-.03,-.023]},
   ];
   let h=head('总览仪表盘','全局状态 · 策略表现 · 数据健康度',
-    `<button class="btn primary" onclick="go('backtest')">查看回测详情</button><button class="btn" onclick="refreshAll()">刷新数据</button>`);
+    `<button class="btn primary" onclick="go('live')">实时交易台</button><button class="btn" onclick="go('backtest')">查看回测详情</button><button class="btn" onclick="refreshAll()">刷新数据</button>`);
   h+='<div class="grid g4">'+kpis.map(k=>`<div class="card kpi"><div class="lbl"><i style="background:${k.c}"></i>${k.lbl}</div><div class="val" style="color:${k.c}">${k.v}</div><div class="foot">${k.foot}</div>${sparkline(k.spark,k.c)}</div>`).join('')+'</div>';
   h+='<div class="grid g21" style="margin-top:16px">';
   // health
@@ -322,7 +322,7 @@ function setSigSort(v){CACHE.sigSort=v;SIG_READY=false;SIG_SEL.clear();vSignals(
 function setSigQuery(v){CACHE.sigQuery=v;SIG_READY=false;SIG_SEL.clear();vSignals();}
 function openSignalDay(){CACHE.sigTab='day';CACHE.sigDate='';go('signals');}
 function sigTabs(){const t=CACHE.sigTab==='consensus'?'consensus':CACHE.sigTab==='detail'?'detail':'day';return `<div class="tabs"><div class="tab ${t==='day'?'active':''}" onclick="setSigTab('day')">当日全部 <span class="pill run" style="margin-left:6px">最新信号日</span></div><div class="tab ${t==='detail'?'active':''}" onclick="setSigTab('detail')">单模型明细</div><div class="tab ${t==='consensus'?'active':''}" onclick="setSigTab('consensus')">共识看板 <span class="pill run" style="margin-left:6px">跨模型</span></div></div>`;}
-function sigActions(chosen,total){return `<span class="pill">已选 ${chosen}/${total}</span><button class="btn" onclick="toggleAllSig(true)">全选</button><button class="btn" onclick="toggleAllSig(false)">清空</button><button class="btn primary" onclick="exportSig('csv')">导出 CSV</button><button class="btn" onclick="exportSig('xlsx')">导出 Excel</button><button class="btn" onclick="sigArticle('html')">公众号文章</button><button class="btn" onclick="sigArticle('md')">下载 Markdown</button>`;}
+function sigActions(chosen,total){return `<span class="pill">已选 ${chosen}/${total}</span><button class="btn" onclick="toggleAllSig(true)">全选</button><button class="btn" onclick="toggleAllSig(false)">清空</button><button class="btn" onclick="go('live')">送入实时交易</button><button class="btn primary" onclick="exportSig('csv')">导出 CSV</button><button class="btn" onclick="exportSig('xlsx')">导出 Excel</button><button class="btn" onclick="sigArticle('html')">公众号文章</button><button class="btn" onclick="sigArticle('md')">下载 Markdown</button>`;}
 function heatColor(rank){if(rank<=3)return 'linear-gradient(135deg,rgba(233,185,73,.78),rgba(233,185,73,.22))';if(rank<=10)return 'linear-gradient(135deg,rgba(79,140,255,.62),rgba(79,140,255,.16))';return 'rgba(79,140,255,.09)';}
 
 async function vSignals(){
@@ -563,6 +563,224 @@ async function savePolicy(){
   try{await post('/api/policy',body);toast('策略已保存','ok');}catch(e){toast(e.message,'err');}
 }
 
+/* ---------- live trading ---------- */
+let LIVE_TAB='console', LIVE_CFG=null;
+function money(v){return '¥'+Number(v||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function lvRead(id,fallback){const e=$('#'+id);return e?e.value:fallback;}
+function lvCheck(id,fallback){const e=$('#'+id);return e?!!e.checked:!!fallback;}
+function liveTabs(){
+  const tabs=[['console','控制台'],['config','共振配置'],['broker','券商与导出'],['candidates','候选信号'],['results','扫描结果'],['ledger','账本订单']];
+  return '<div class="tabs">'+tabs.map(([k,l])=>`<div class="tab ${LIVE_TAB===k?'active':''}" onclick="setLiveTab('${k}')">${l}</div>`).join('')+'</div>';
+}
+function setLiveTab(t){LIVE_TAB=t;vLive();}
+function liveStatusBox(st){
+  const loop=st.loop||{},acc=st.account||{},last=st.last_run||{};
+  const kpis=[['循环状态',loop.running?'运行中':'已停止',loop.running?C.down:C.txt3],
+    ['模拟权益',money(acc.equity),C.accent],['可用资金',money(acc.cash),C.gold],
+    ['持仓 / 订单',(st.positions||[]).length+' / '+(st.orders||[]).length,C.cyan]];
+  let h='<div class="grid g4">'+kpis.map(k=>`<div class="card kpi"><div class="lbl"><i style="background:${k[2]}"></i>${k[0]}</div><div class="val" style="color:${k[2]};font-size:22px">${esc(k[1])}</div></div>`).join('')+'</div>';
+  h+='<div class="grid g21" style="margin-top:16px">';
+  h+=card('运行状态',`<div style="display:flex;flex-direction:column;gap:11px">
+    ${healthRow('券商 / 通道',(st.profile?.name||'—')+' · '+(st.profile?.channel||'—'),st.profile?.error?'fail':'ok')}
+    ${healthRow('执行模式',st.profile?.dry_run?'沙箱信号 / 模拟盘（不下真实单）':'真实下单模式',st.profile?.dry_run?'ok':'fail')}
+    ${healthRow('循环启动',loop.started_at||'—',loop.running?'ok':'idle')}
+    ${healthRow('循环次数 / 最近',String(loop.runs||0)+' 次 · '+(loop.last_run_at||'—'),loop.runs?'ok':'idle')}
+    ${healthRow('最近信号日',last.signal_date||'—','ok')}
+    ${loop.last_error?`<div style="color:var(--up);font-size:11.5px;font-family:var(--mono)">${esc(loop.last_error)}</div>`:''}
+  </div>`,'','实时');
+  h+=card('环境校验',`<div style="display:flex;flex-direction:column;gap:11px">
+    ${healthRow('分时数据源',st.dependencies?.akshare?'AKShare 可用':'未安装 AKShare',st.dependencies?.akshare?'ok':'fail')}
+    <div class="live-note">${esc(st.dependencies?.note||'')}</div>
+    <div class="compliance"><b>合规提醒：</b>真实下单须在券商 QMT / PTrade 沙箱内完成；本工作台只生成信号文件。外部直连默认禁用。</div>
+  </div>`,'','依赖');
+  h+='</div>';
+  return h;
+}
+async function updateLiveStatus(){
+  const box=$('#liveStatusBox');if(!box)return;
+  try{const st=await api('/api/live/status');box.innerHTML=liveStatusBox(st);const b=$('#liveBadge');if(b)b.textContent=st.loop?.running?'●':'○';}catch(e){}
+}
+async function liveConsole(cfg,st){
+  let h='<div id="liveStatusBox">'+liveStatusBox(st)+'</div>';
+  const running=!!st.loop?.running;
+  h+='<div style="margin-top:16px">'+card('操作台',`<div class="grid g4">
+    <button class="btn primary" onclick="liveDemo()">合成行情演示</button>
+    <button class="btn primary" onclick="liveScan()">单次扫描共识信号</button>
+    <button class="btn ${running?'danger':'primary'}" onclick="liveLoop('${running?'stop':'start'}')">${running?'停止盘中循环':'启动盘中循环'}</button>
+    <button class="btn danger" onclick="liveReset()">重置模拟账本</button>
+  </div><div class="live-note" style="margin-top:12px">演示使用合成行情与模拟盘，不写真实账本；单次扫描走任务中心，完成后回到本页「扫描结果」查看；循环在本后台进程内运行，停止后台即停止。</div>`,'','全部操作均在界面完成')+'</div>';
+  const r=st.last_run;
+  let runBody=empty('尚未执行扫描；点击「单次扫描共识信号」开始');
+  if(r){
+    const rows=r.results||[];
+    runBody=`<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--txt2);margin-bottom:11px">
+      ${r.demo?'<span class="pill run">合成演示 · 独立账本</span>':''}
+      <span>运行 <b style="font-family:var(--mono)">${esc((r.run_at||'').slice(11))}</b></span>
+      <span>候选 <b>${esc(r.candidates)}</b></span><span>下单 <b class="up">${esc(r.submitted)}</b></span>
+      <span>拒绝 <b class="down">${esc(r.rejected)}</b></span><span>通道 <b>${esc(r.broker||'')} / ${esc(r.channel||'')}</b></span></div>`+
+      '<div class="tbl-wrap"><table><thead><tr><th>代码</th><th>名称</th><th class="num">票数</th><th class="num">价格</th><th>方向</th><th class="num">数量</th><th>状态</th><th>原因 / 触发周期</th></tr></thead><tbody>'+
+      rows.map(x=>`<tr><td class="sym">${esc(x.symbol)}</td><td>${esc(x.name||'—')}</td><td class="num">${esc(x.votes??'—')}</td><td class="num">${fmt(x.price,3)}</td><td class="${x.side==='BUY'?'up':x.side==='SELL'?'down':''}">${esc(x.side||'—')}</td><td class="num">${esc(x.quantity||'—')}</td><td>${statusPill(x.status)}</td><td style="white-space:normal;max-width:340px">${esc(x.reason||'—')}${x.buy_periods?.length?' · 金叉 '+esc(x.buy_periods.join('/')):''}${x.sell_periods?.length?' · 死叉 '+esc(x.sell_periods.join('/')):''}</td></tr>`).join('')+'</tbody></table></div>';
+  }
+  h+='<div style="margin-top:16px">'+card('最近一次扫描',runBody,`信号日 ${r?.signal_date||'—'} · ${r?.demo?'演示结果，未写入真实账本':'完整明细见「扫描结果」'}`,r?.demo?'演示':'')+'</div>';
+  return h;
+}
+function statusPill(s){const m={submitted:['ok','已提交'],rejected:['fail','被拒绝'],no_signal:['idle','无信号']};const x=m[s]||['idle',s||'—'];return `<span class="pill ${x[0]}">${x[1]}</span>`;}
+async function liveDemo(){
+  toast('正在运行合成行情演示…');
+  try{const r=await post('/api/live/demo',{});const d=(r.results||[])[0]||{};
+    toast(d.status==='submitted'?`演示完成：${d.side} ${d.quantity} 股（模拟盘）`:'演示完成，本次未触发下单','ok');LIVE_TAB='results';vLive();
+  }catch(e){toast(e.message,'err');}
+}
+async function liveScan(){
+  try{const t=await post('/api/tasks',{kind:'live_scan',params:{}});toast('扫描任务已启动：'+t.id.slice(0,8)+'；完成后回本页看结果','ok');go('tasks');}catch(e){toast(e.message,'err');}
+}
+async function liveLoop(action){
+  try{await post('/api/live/loop/'+(action==='start'?'start':'stop'),{});toast(action==='start'?'盘中循环已启动':'已发出停止指令','ok');vLive();}catch(e){toast(e.message,'err');}
+}
+function liveReset(){
+  if(!confirm('清空模拟账本与订单记录，从初始资金重新开始？真实券商信号文件不会被删除。'))return;
+  post('/api/live/ledger/reset',{}).then(()=>{toast('模拟账本已重置','ok');vLive();}).catch(e=>toast(e.message,'err'));
+}
+function liveRuleBlock(side,c,periods){
+  const rules=(c.resonance?.[side]?.rules)||[];
+  const rows=['macd','kdj','rsi'].map(ind=>{
+    const rule=rules.find(r=>r.indicator===ind)||{};
+    const ps=rule.periods||[],dir=rule.direction||'golden';
+    const boxes=periods.map(p=>`<label><input type="checkbox" id="lv_${side}_${ind}_${p}" ${ps.includes(p)?'checked':''}> ${p===1?'1分':p===60?'1时':p+'分'}</label>`).join('');
+    return `<div class="live-rule"><div><b style="font-family:var(--mono)">${ind.toUpperCase()}</b></div><div class="period-boxes">${boxes}</div><select id="lv_${side}_${ind}_dir"><option value="golden" ${dir==='golden'?'selected':''}>金叉 / 买入信号</option><option value="death" ${dir==='death'?'selected':''}>死叉 / 卖出信号</option></select></div>`;
+  }).join('');
+  const require=c.resonance?.[side]?.require_all_rules!==false;
+  return rows+`<div style="margin-top:12px;display:flex;align-items:center;gap:8px"><input type="checkbox" id="lv_${side}_all" ${require?'checked':''} style="width:auto"><span class="live-note">勾选：全部指标规则都通过才确认；取消：任一规则通过即可</span></div>`;
+}
+function liveConfigView(cfg){
+  const c=cfg.config,ps=cfg.periods||[1,5,15,30,60];
+  let h='<div class="grid g21">';
+  h+=card('信号源与分时数据',`
+    <div class="grid g2">
+      <div class="field"><label>信号源</label><select id="lv_sig_source"><option value="consensus" ${c.signal.source==='consensus'?'selected':''}>多模型共识榜</option><option value="csv" ${c.signal.source==='csv'?'selected':''}>本地 CSV</option></select></div>
+      <div class="field"><label>分时数据源</label><select id="lv_data_provider"><option value="akshare" ${c.data.provider==='akshare'?'selected':''}>AKShare 东方财富</option><option value="synthetic" ${c.data.provider==='synthetic'?'selected':''}>合成行情（演示）</option></select></div>
+    </div>
+    <div class="grid g3">
+      <div class="field"><label>最低共识票数</label><input type="number" id="lv_min_votes" value="${esc(c.signal.min_votes)}"></div>
+      <div class="field"><label>最低票数比例</label><input type="number" step="0.05" id="lv_min_ratio" value="${esc(c.signal.min_vote_ratio)}"></div>
+      <div class="field"><label>最多候选数</label><input type="number" id="lv_top_n" value="${esc(c.signal.top_n)}"></div>
+    </div>
+    <div class="field"><label>CSV 路径（信号源选 CSV 时有效）</label><input id="lv_csv_path" value="${esc(c.signal.csv_path||'')}" placeholder="如 workbench/exports/signals.csv"></div>
+    <div class="grid g2">
+      <div class="field"><label>历史 K 线根数</label><input type="number" id="lv_bars" value="${esc(c.data.history_bars)}"></div>
+      <div class="field"><label>合成种子</label><input type="number" id="lv_seed" value="${esc(c.data.seed)}"></div>
+    </div>`,'','共识 → 候选');
+  h+=card('共振约束',`
+    <div class="grid g2">
+      <div class="field"><label>最少共振周期数</label><input type="number" id="lv_min_periods" min="3" max="5" value="${esc(c.resonance.min_periods)}"><div class="hint">硬性下限 3：任何确认信号至少 3 个周期同时给出同向信号</div></div>
+      <div class="field"><label>循环间隔（秒）</label><input type="number" id="lv_interval" value="${esc(c.execution.loop_interval_seconds)}"></div>
+    </div>
+    <div class="compliance"><b>共振规则：</b>每条规则指定一个指标与若干周期；规则内所有周期都要出现同向金叉/死叉，且周期数 ≥ 最少共振周期数。MACD / KDJ / RSI 可分别配置 1 / 5 / 15 / 30 / 60 分钟。</div>`,'','3 周期以上确认');
+  h+='</div>';
+  h+='<div style="margin-top:16px">'+card('买入规则 · 金叉共振',liveRuleBlock('buy',c,ps),'全部规则通过才允许买入','BUY')+'</div>';
+  h+='<div style="margin-top:16px">'+card('卖出规则 · 死叉共振',liveRuleBlock('sell',c,ps),'持仓标的触发后按 T+1 检查可卖数量','SELL')+'</div>';
+  const r=c.risk;
+  h+='<div style="margin-top:16px">'+card('风控参数',`
+    <div class="grid g3">
+      <div class="field"><label>初始资金</label><input type="number" id="lv_cash" value="${esc(r.initial_cash)}"></div>
+      <div class="field"><label>最大持仓数</label><input type="number" id="lv_maxpos" value="${esc(r.max_positions)}"></div>
+      <div class="field"><label>单仓比例</label><input type="number" step="0.01" id="lv_pospct" value="${esc(r.position_pct)}"></div>
+      <div class="field"><label>单笔金额上限</label><input type="number" id="lv_maxorder" value="${esc(r.max_order_value)}"></div>
+      <div class="field"><label>止损比例</label><input type="number" step="0.01" id="lv_stop" value="${esc(r.stop_loss_pct)}"></div>
+      <div class="field"><label>止盈比例</label><input type="number" step="0.01" id="lv_take" value="${esc(r.take_profit_pct)}"></div>
+      <div class="field"><label>涨跌停边界</label><input type="number" step="0.001" id="lv_limit" value="${esc(r.price_limit_pct)}"></div>
+      <div class="field"><label>同标的冷却（秒）</label><input type="number" id="lv_cooldown" value="${esc(r.order_cooldown_seconds)}"></div>
+      <div class="field"><label>开关</label><div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--txt2)"><label><input type="checkbox" id="lv_t1" ${r.t_plus_1?'checked':''} style="width:auto;margin-right:5px">T+1</label><label><input type="checkbox" id="lv_st" ${r.reject_st?'checked':''} style="width:auto;margin-right:5px">拒 ST</label><label><input type="checkbox" id="lv_bse" ${r.reject_bse?'checked':''} style="width:auto;margin-right:5px">拒北交所</label></div></div>
+    </div>`,"修改初始资金后需「重置模拟账本」才会生效",'')+'</div>';
+  h+=`<div style="margin-top:16px;display:flex;gap:9px"><button class="btn primary" onclick="saveLiveConfig()">保存全部配置</button><button class="btn" onclick="vLive()">放弃修改</button><span class="live-note" style="align-self:center">配置写入 live_trading/config/ui_overlay.yaml，不改动出厂默认值。</span></div>`;
+  return h;
+}
+function liveRules(side,fallback){
+  if(!$('#lv_'+side+'_macd_1'))return fallback;
+  return ['macd','kdj','rsi'].map(ind=>{
+    const periods=[1,5,15,30,60].filter(p=>$('#lv_'+side+'_'+ind+'_'+p)?.checked);
+    if(!periods.length)return null;
+    return {indicator:ind,direction:lvRead('lv_'+side+'_'+ind+'_dir','golden'),periods};
+  }).filter(Boolean);
+}
+async function saveLiveConfig(){
+  const c=LIVE_CFG.config;
+  const picked=$$('input[name="lvBroker"]').find(x=>x.checked);
+  const body={
+    signal:{source:lvRead('lv_sig_source',c.signal.source),min_votes:lvRead('lv_min_votes',c.signal.min_votes),
+      min_vote_ratio:lvRead('lv_min_ratio',c.signal.min_vote_ratio),top_n:lvRead('lv_top_n',c.signal.top_n),
+      csv_path:lvRead('lv_csv_path',c.signal.csv_path||''),signal_date:c.signal.signal_date},
+    data:{provider:lvRead('lv_data_provider',c.data.provider),seed:lvRead('lv_seed',c.data.seed),history_bars:lvRead('lv_bars',c.data.history_bars),adjust:c.data.adjust},
+    resonance:{min_periods:lvRead('lv_min_periods',c.resonance.min_periods),
+      buy:{require_all_rules:lvCheck('lv_buy_all',c.resonance.buy.require_all_rules!==false),rules:liveRules('buy',c.resonance.buy.rules)},
+      sell:{require_all_rules:lvCheck('lv_sell_all',c.resonance.sell.require_all_rules!==false),rules:liveRules('sell',c.resonance.sell.rules)}},
+    broker:{profile:picked?picked.value:c.broker.profile,dry_run:lvCheck('lv_dry_run',c.broker.dry_run)},
+    risk:{initial_cash:lvRead('lv_cash',c.risk.initial_cash),max_positions:lvRead('lv_maxpos',c.risk.max_positions),
+      position_pct:lvRead('lv_pospct',c.risk.position_pct),max_order_value:lvRead('lv_maxorder',c.risk.max_order_value),
+      stop_loss_pct:lvRead('lv_stop',c.risk.stop_loss_pct),take_profit_pct:lvRead('lv_take',c.risk.take_profit_pct),
+      price_limit_pct:lvRead('lv_limit',c.risk.price_limit_pct),order_cooldown_seconds:lvRead('lv_cooldown',c.risk.order_cooldown_seconds),
+      t_plus_1:lvCheck('lv_t1',c.risk.t_plus_1),reject_st:lvCheck('lv_st',c.risk.reject_st),reject_bse:lvCheck('lv_bse',c.risk.reject_bse)},
+    execution:{loop_interval_seconds:lvRead('lv_interval',c.execution.loop_interval_seconds)}
+  };
+  try{const r=await post('/api/live/config',body);LIVE_CFG=r.config;toast('实时交易配置已保存','ok');vLive();}catch(e){toast(e.message,'err');}
+}
+function liveBrokerView(cfg,st){
+  const c=cfg.config;
+  const opts=cfg.profiles.map(p=>`<label class="broker-opt ${p.id===c.broker.profile?'sel':''}"><input type="radio" name="lvBroker" value="${esc(p.id)}" ${p.id===c.broker.profile?'checked':''}><div style="flex:1"><div style="font-weight:600">${esc(p.name)} <span class="pill run" style="margin-left:7px">${esc(p.channel||p.mode)}</span></div><div class="meta">${esc(p.description||'')}</div></div></label>`).join('');
+  let h='<div class="grid g21">';
+  h+=card('券商档案',opts+`<div class="field" style="margin-top:14px"><label><input type="checkbox" id="lv_dry_run" ${c.broker.dry_run?'checked':''} style="width:auto;margin-right:7px">安全模式 dry_run（只生成信号文件，不下真实单）</label><div class="hint">首次接入任何券商都必须先保持开启，用仿真账户验证后再关闭。</div></div><button class="btn primary" onclick="saveLiveConfig()">保存券商设置</button>`,'','平安 / 国信');
+  h+=card('合规边界',`<div class="compliance">
+    <b>为什么只导出信号？</b><br>2026 年程序化交易新规下，普通投资者的策略应运行在券商管控的 QMT / PTrade 沙箱内。<br><br>
+    <b>平安证券：</b>优先 PTrade 云端策略，QMT 需向客户经理确认权限。<br>
+    <b>国信证券：</b>QMT 内置 Python 策略沙箱为主，PTrade 适合不长期开机。<br><br>
+    外部 Python 直连 miniQMT 属于受监管的“外接”模式，界面不提供开关；如确需使用，请联系券商取得书面许可后手工修改配置文件。
+  </div>`,'','必读')+'</div>';
+  h+='<div style="margin-top:16px">'+card('上传说明',`<div class="live-note">${esc(st.profile?.upload_note||'先在券商端开通 QMT/PTrade 权限，再把生成的 signal.json 与模板策略上传到券商研究目录。')}</div><div class="live-note" style="margin-top:8px">策略模板：<code>live_trading/templates/ptrade_strategy.py</code> · <code>live_trading/templates/qmt_strategy.py</code></div>`,'','券商端执行')+'</div>';
+  const files=st.files||[];
+  const body=files.length?'<div class="tbl-wrap"><table><thead><tr><th>文件</th><th class="num">大小</th><th>更新时间</th><th>操作</th></tr></thead><tbody>'+files.map(f=>`<tr><td class="sym">${esc(f.name)}</td><td class="num">${humanSize(f.size_bytes)}</td><td style="font-size:11px;color:var(--txt3)">${esc(f.mtime)}</td><td><a class="btn" style="padding:5px 10px;font-size:11px;text-decoration:none" href="/api/live/download/${encodeURIComponent(f.name)}">下载</a></td></tr>`).join('')+'</tbody></table></div>':empty('尚无导出文件；运行一次扫描或演示后生成');
+  h+='<div style="margin-top:16px">'+card('信号与订单导出',body,'signals.json / orders.json / broker_signals/signal.json','')+'</div>';
+  return h;
+}
+async function liveCandidatesView(){
+  let d;try{d=await api('/api/live/candidates');}catch(e){return card('候选标的',empty('加载失败：'+e.message));}
+  const rows=d.candidates||[];
+  const body=rows.length?'<div class="tbl-wrap"><table><thead><tr><th>#</th><th>代码</th><th>名称</th><th class="num">共识票数</th><th class="num">票数比例</th><th class="num">均分</th><th class="num">最佳名次</th><th class="num">最新价</th><th>参与模型</th></tr></thead><tbody>'+rows.map((r,i)=>`<tr><td><span class="rank-badge ${i<3?'top':''}">${i+1}</span></td><td class="sym">${esc(r.code)}</td><td style="font-weight:600">${esc(r.name||'—')}</td><td class="num"><span class="pill ok">${esc(r.votes)}/${esc(r.model_count)}</span></td><td class="num">${pct(r.vote_ratio,1)}</td><td class="num">${fmt(r.score,4)}</td><td class="num">${esc(r.rank)}</td><td class="num">${fmt(r.close,3)}</td><td style="white-space:normal;min-width:220px">${(r.models||[]).map(m=>`<span class="chip-up" style="margin:2px 3px">${esc(sigModelLabel(m))}</span>`).join('')}</td></tr>`).join('')+'</tbody></table></div>':empty('当前阈值下没有高共识候选；可在「共振配置」降低最低票数 / 比例');
+  return card('高共识候选 · '+rows.length+' 只',body,`信号日 ${esc(d.date||'—')} · 由多模型共识榜生成，实时交易只在此股票池内操作`,'信号源');
+}
+function liveResultsView(st){
+  const r=st.last_run;
+  if(!r)return card('扫描结果',empty('尚未执行扫描；点击「单次扫描共识信号」或「合成行情演示」'));
+  const rows=r.results||[];
+  const body='<div class="tbl-wrap"><table><thead><tr><th>代码</th><th>名称</th><th class="num">票数</th><th class="num">价格</th><th>方向</th><th class="num">数量</th><th>状态</th><th>原因</th><th>买入共振周期</th><th>卖出共振周期</th></tr></thead><tbody>'+rows.map(x=>`<tr><td class="sym">${esc(x.symbol)}</td><td>${esc(x.name||'—')}</td><td class="num">${esc(x.votes??'—')}</td><td class="num">${fmt(x.price,3)}</td><td class="${x.side==='BUY'?'up':x.side==='SELL'?'down':''}">${esc(x.side||'—')}</td><td class="num">${esc(x.quantity||'—')}</td><td>${statusPill(x.status)}</td><td style="white-space:normal;max-width:240px">${esc(x.reason||'—')}</td><td style="white-space:normal">${(x.buy_periods||[]).map(p=>'<span class="chip-up" style="margin:2px">'+p+'分钟</span>').join('')||'—'}</td><td style="white-space:normal">${(x.sell_periods||[]).map(p=>'<span class="chip-down" style="margin:2px">'+p+'分钟</span>').join('')||'—'}</td></tr>`).join('')+'</tbody></table></div>';
+  return card('扫描明细 · '+rows.length+' 只',body,`${r.demo?'合成演示 · 独立账本 · ':''}运行 ${esc(r.run_at||'')} · 信号日 ${esc(r.signal_date||'')} · 提交 ${esc(r.submitted)} / 拒绝 ${esc(r.rejected)}`,r.demo?'演示':'最近一次');
+}
+function liveLedgerView(st){
+  const acc=st.account||{};
+  let h='<div class="grid g4">'+[['初始资金',money(acc.initial_cash),C.txt2],['可用资金',money(acc.cash),C.gold],['持仓市值',money(Number(acc.equity||0)-Number(acc.cash||0)),C.accent],['总资产',money(acc.equity),C.up]].map(k=>`<div class="card kpi"><div class="lbl">${k[0]}</div><div class="val" style="color:${k[2]};font-size:21px">${k[1]}</div></div>`).join('')+'</div>';
+  const pos=st.positions||[];
+  const pbody=pos.length?'<div class="tbl-wrap"><table><thead><tr><th>代码</th><th class="num">持仓</th><th class="num">可卖</th><th class="num">成本价</th><th class="num">持仓市值</th><th>买入日</th></tr></thead><tbody>'+pos.map(p=>`<tr><td class="sym">${esc(p.symbol)}</td><td class="num">${esc(p.quantity)}</td><td class="num">${esc(p.available)}</td><td class="num">${fmt(p.avg_cost,3)}</td><td class="num">${money(p.market_value)}</td><td>${esc(p.buy_date||'—')}</td></tr>`).join('')+'</tbody></table></div>':empty('暂无持仓');
+  h+='<div style="margin-top:16px">'+card('当前持仓',pbody,`${pos.length} 只 · T+1 规则下当日买入不可卖`,'')+'</div>';
+  const ord=st.orders||[];
+  const obody=ord.length?'<div class="tbl-wrap"><table><thead><tr><th>时间</th><th>代码</th><th>方向</th><th class="num">数量</th><th class="num">价格</th><th class="num">费用</th><th>原因</th></tr></thead><tbody>'+ord.map(o=>`<tr><td style="font-size:11px;color:var(--txt3)">${esc(o.trade_date||'')}</td><td class="sym">${esc(o.symbol)}</td><td class="${o.side==='BUY'?'up':'down'}">${esc(o.side)}</td><td class="num">${esc(o.quantity)}</td><td class="num">${fmt(o.price,3)}</td><td class="num">${money(o.fee)}</td><td style="white-space:normal">${esc(o.reason||'')}</td></tr>`).join('')+'</tbody></table></div>':empty('暂无成交记录');
+  h+='<div style="margin-top:16px">'+card('成交明细',obody,`最近 ${ord.length} 笔 · 本地账本持久化到 live_trading/out/ledger.json`,'')+'</div>';
+  return h;
+}
+async function vLive(){
+  const cfg=await api('/api/live/config');LIVE_CFG=cfg;
+  const st=await api('/api/live/status');
+  let h=head('实时交易','多模型共识 → 多周期指标共振 → 风控 → 券商沙箱 / 模拟盘',
+    `<button class="btn" onclick="go('signals')">查看共识信号</button><button class="btn" onclick="go('tasks')">任务中心</button>`);
+  h+=liveTabs();
+  if(LIVE_TAB==='config')h+=liveConfigView(cfg);
+  else if(LIVE_TAB==='broker')h+=liveBrokerView(cfg,st);
+  else if(LIVE_TAB==='candidates')h+=await liveCandidatesView();
+  else if(LIVE_TAB==='results')h+=liveResultsView(st);
+  else if(LIVE_TAB==='ledger')h+=liveLedgerView(st);
+  else h+=await liveConsole(cfg,st);
+  $('#content').innerHTML=h;
+  const b=$('#liveBadge');if(b)b.textContent=st.loop?.running?'●':'○';
+}
+
 /* ---------- navigation & actions ---------- */
 function fillModelOverrides(){const id=$('#trainModel')?.value;const spec=(CACHE.models?.models||[]).find(m=>m.id===id);const el=$('#modelOverrides');if(el&&spec)el.value=JSON.stringify(spec.params||{},null,2);}
 function selectModel(id){const el=$('#trainModel');if(el){el.value=id;fillModelOverrides();}}
@@ -622,14 +840,14 @@ async function vModellab(){
   $('#content').innerHTML=h;
 }
 
-const VIEWS={overview:['总览仪表盘',vOverview],backtest:['回测分析',vBacktest],tuning:['调训对比',vTuning],walkforward:['滚动验证',vWalkforward],signals:['信号看板',vSignals],modellab:['模型实验室',vModellab],data:['数据管理',vData],tasks:['任务中心',vTasks],settings:['重训策略',vSettings]};
+const VIEWS={overview:['总览仪表盘',vOverview],backtest:['回测分析',vBacktest],tuning:['调训对比',vTuning],walkforward:['滚动验证',vWalkforward],signals:['信号看板',vSignals],live:['实时交易',vLive],modellab:['模型实验室',vModellab],data:['数据管理',vData],tasks:['任务中心',vTasks],settings:['重训策略',vSettings]};
 function go(v){CURRENT=v;$('#crumb').textContent=VIEWS[v][0];$$('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.view===v));$('#content').innerHTML='<div class="empty"><span class="spin"></span><div style="margin-top:12px">加载中…</div></div>';VIEWS[v][1]().catch(e=>{$('#content').innerHTML=empty('加载失败：'+esc(e.message));});$('#content').scrollTop=0;updateBadge();}
 async function launch(kind,params){
   try{const t=await post('/api/tasks',{kind,params});toast('任务已启动：'+kind+' ('+t.id.slice(0,8)+')','ok');go('tasks');}catch(e){toast(e.message,'err');}
 }
 async function updateBadge(){try{const t=await api('/api/tasks');$('#taskBadge').textContent=t.filter(x=>x.status==='running').length;}catch(e){}}
 async function refreshAll(){await Promise.all([vOverview(),updateBadge()]);toast('数据已刷新','ok');}
-async function poll(){await updateBadge();if(CURRENT==='tasks'){const t=await api('/api/tasks');if(t.some(x=>x.status==='running'))vTasks();}}
+async function poll(){await updateBadge();if(CURRENT==='tasks'){const t=await api('/api/tasks');if(t.some(x=>x.status==='running'))vTasks();}if(CURRENT==='live')await updateLiveStatus();}
 $('#nav').addEventListener('click',e=>{const n=e.target.closest('.nav-item');if(n)go(n.dataset.view);});
 $('#nav2').addEventListener('click',e=>{const n=e.target.closest('.nav-item');if(n)go(n.dataset.view);});
 window.addEventListener('error',e=>{const c=document.querySelector('#content');if(c)c.innerHTML=empty('JS 错误：'+esc(e.message));});

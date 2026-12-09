@@ -40,9 +40,12 @@ resonance:
         periods: [1, 5, 60]
         direction: death
       - indicator: kdj
-        periods: [1, 5]
+        periods: [1, 5, 15]
         direction: death
-    # 卖出可放宽：任一规则满足即可，避免错过止损窗口
+      - indicator: rsi
+        periods: [5, 15, 60]
+        direction: death
+    # 买卖对称：同样要求至少 3 个周期共振，避免单周期假信号
     any_rule: false
 
 broker:
@@ -52,6 +55,7 @@ broker:
   allow_external_qmt: false  # 外部 Python 直连 QMT 属于受监管的“外接”，默认禁止
 
 risk:
+  initial_cash: 1000000       # 模拟盘初始资金；修改后需「重置账本」才会生效
   max_positions: 5
   position_pct: 0.15
   max_order_value: 50000
@@ -67,6 +71,7 @@ execution:
   market_hours: ["09:30-11:30", "13:00-15:00"]
   loop_interval_seconds: 30
   log_dir: live_trading/out/logs
+  ledger_file: live_trading/out/ledger.json      # 账本持久化，UI 刷新后仍可看到持仓/订单
   signal_export: live_trading/out/signals.json
   order_export: live_trading/out/orders.json
   broker_signal_dir: live_trading/out/broker_signals

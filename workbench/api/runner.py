@@ -216,6 +216,12 @@ def _tune_command(params: dict[str, Any]) -> list[str]:
     return ["-m", "a_share.tune", "--variants", str(params.get("variants", "")), "--run"]
 
 
+def _live_scan_command(params: dict[str, Any]) -> list[str]:
+    cmd = ["-m", "live_trading", "scan"]
+    cmd += _flag(params.get("config"), "--config")
+    return cmd
+
+
 #: ``kind -> builder``; ``extract_pack`` is handled in-process and has no command.
 _COMMAND_BUILDERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "train_model": _train_model_command,
@@ -228,6 +234,7 @@ _COMMAND_BUILDERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "full_calibrate": _full_calibrate_command,
     "refresh_signals": _refresh_signals_command,
     "tune": _tune_command,
+    "live_scan": _live_scan_command,
 }
 
 

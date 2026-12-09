@@ -36,15 +36,27 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
         return yaml.safe_load(handle) or {}
 
 
+UI_OVERLAY = DEFAULT_CONFIG.parent / "ui_overlay.yaml"
+
+
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
-    """Load defaults and overlay a user config file."""
+    """Load defaults, the optional UI overlay, then an explicit overlay.
+
+    The UI overlay is applied automatically so the CLI, the task runner and the
+    web API all observe the same settings after a user edits them in the
+    workbench.  It is intentionally a separate file: the shipped default stays
+    untouched and can be restored by deleting the overlay.
+    """
     cfg = load_yaml(DEFAULT_CONFIG)
+    if path is None and UI_OVERLAY.exists():
+        cfg = _deep_merge(cfg, load_yaml(UI_OVERLAY))
     if path:
         cfg = _deep_merge(cfg, load_yaml(path))
     # Resolve all filesystem paths once so the rest of the code can use them.
     cfg["_root"] = str(REPO_ROOT)
     cfg["data"]["cache_dir"] = str(_resolve(cfg["data"]["cache_dir"]))
-    for key in ("log_dir", "signal_export", "order_export", "broker_signal_dir"):
+    for key in ("log_dir", "ledger_file", "signal_export", "order_export",
+                "broker_signal_dir"):
         cfg["execution"][key] = str(_resolve(cfg["execution"][key]))
     cfg["broker"]["profiles_file"] = str(_resolve(cfg["broker"]["profiles_file"]))
     return cfg

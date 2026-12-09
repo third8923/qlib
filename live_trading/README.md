@@ -14,19 +14,36 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `live_trading/config/default.yaml` | 主配置：信号过滤、周期共振规则、券商、风控、执行 |
+| `live_trading/config/default.yaml` | 出厂默认配置：信号过滤、周期共振规则、券商、风控、执行 |
+| `live_trading/config/ui_overlay.yaml` | 工作台界面保存的配置覆盖层（可选，删掉即恢复默认） |
 | `live_trading/config/brokers.yaml` | 券商档案：平安证券、国信证券的 PTrade/QMT 通道 |
+| `live_trading/config.py` | 配置加载：默认 → UI 覆盖层 → CLI 显式覆盖，统一解析路径 |
 | `live_trading/signals.py` | 读取共识榜/CSV，归一化股票代码 |
-| `live_trading/datafeed.py` | AKShare 分时数据源 + 本地缓存 + 合成数据源 |
+| `live_trading/datafeed.py` | 东方财富分时 + 新浪备用源 + 本地缓存 + 合成数据源 |
 | `live_trading/indicators.py` | MACD / KDJ / RSI 计算与金叉死叉判定 |
 | `live_trading/resonance.py` | 多周期共振规则引擎 |
 | `live_trading/risk.py` | 本地账本、T+1、仓位/涨跌停/ST/北交所/频率限制 |
 | `live_trading/broker/` | paper / sandbox-export / QMT-direct 适配器 |
 | `live_trading/templates/` | PTrade、QMT 券商沙箱策略模板 |
-| `live_trading/engine.py` | 从候选到订单的完整编排 |
+| `live_trading/engine.py` | 从候选到订单的完整编排，含账本加载/落盘 |
+| `workbench/api/live.py` | 工作台服务层：配置、券商、候选、扫描、循环、账本、导出 |
+| `live_trading/out/ledger.json` | 本地账本持久化（持仓 / 订单 / 现金），进程重启不丢 |
 | `tests/live_trading/` | 8 个单元测试 |
 
 ## 三、快速开始
+
+### 工作台界面（推荐）
+
+启动 `python -m workbench.app` 后，左侧「实时交易」提供六个标签：**控制台 / 共振配置 / 券商与导出 / 候选信号 / 扫描结果 / 账本订单**。全部功能都可以在界面里完成：
+
+- 控制台：合成行情演示、单次扫描、盘中循环启停、重置模拟账本；
+- 共振配置：勾选 1/5/15/30/60 分钟周期与 MACD/KDJ/RSI 规则，调整共识阈值和风控参数，保存后写入 `ui_overlay.yaml`；
+- 券商与导出：切换平安/国信的 PTrade/QMT 档案、dry_run 开关、下载信号文件；
+- 扫描结果 / 账本订单：查看每只候选的共振判定、下单明细与持仓。
+
+界面保存的配置会被 CLI 和任务进程自动读取，三者口径一致。
+
+### 命令行
 
 ```bash
 # 演示：合成行情 + 模拟盘，最后一个 bar 会触发三周期金叉并生成买单
@@ -47,6 +64,8 @@ python -m live_trading loop
 ```bash
 pip install akshare
 ```
+
+数据源优先级：东方财富 `stock_zh_a_hist_min_em` → 限流/失败时自动切换新浪 `stock_zh_a_hist_min_sina`（支持 1/5/15/30/60 分钟）。抓取结果缓存在 `live_trading/.cache/` 持续积累。若两个源都不可用，可在配置中把 `data.provider` 改为 `synthetic` 做离线演示。
 
 ## 四、多周期共振配置
 
@@ -69,9 +88,9 @@ resonance:
         direction: golden
 ```
 
-- `min_periods: 3` 是硬下限：任何规则声明的周期少于 3 个永远不会通过。
-- `require_all_rules: true` 表示三条规则必须**全部**通过；改为 `false` 并配合 `any_rule` 可放宽为任一规则通过。
-- 卖出规则同理，默认 MACD 1/5/60 + KDJ 1/5 死叉；止损止盈优先级更高，会直接触发卖出。
+- `min_periods: 3` 是硬下限：任何规则声明的周期少于 3 个永远不会通过；界面保存时也会做同样校验。
+- `require_all_rules: true` 表示三条规则必须**全部**通过；改为 `false` 可放宽为任一规则通过。
+- 卖出规则与买入对称：MACD 1/5/60 + KDJ 1/5/15 + RSI 5/15/60 死叉；止损止盈优先级更高，会直接触发卖出。
 
 支持的周期：`1, 5, 15, 30, 60`。AKShare 的 1 分钟历史通常只有最近几个交易日，本系统会把抓取到的分钟 bar 缓存到 `live_trading/.cache/` 持续积累。
 
@@ -121,6 +140,7 @@ broker:
 - 价格：涨跌停边界校验、ST/北交所过滤；
 - 频率：同一标的 `order_cooldown_seconds` 秒冷却；
 - 止损止盈：`stop_loss_pct: -0.05`、`take_profit_pct: 0.08`，优先于技术信号。
+- 账本：现金、持仓与成交写入 `live_trading/out/ledger.json`，界面刷新或进程重启后继续可用；「重置模拟账本」会清空该文件。
 
 ## 八、测试
 
