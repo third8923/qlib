@@ -52,3 +52,59 @@ node_modules/
 ./pretrain
 .idea/
 .aider*
+
+# =============================================================================
+# QuantDesk / A-share adaptation layer: generated artifacts
+# =============================================================================
+# Everything below is produced at runtime by a_share.* or the workbench.  The
+# source and the curated configs (a_share/config/*.yaml) stay tracked; only the
+# regenerated ledgers, logs, datasets and build output are ignored.
+
+# Generated workflow configs: one per fold / model / tuning variant.
+a_share/config/generated/models/
+a_share/config/walkforward/
+
+# Run logs and result ledgers.
+a_share/tuning_logs/
+a_share/walkforward_logs/
+a_share/model_logs/
+a_share/retrain_history.jsonl
+a_share/retrain_status.md
+a_share/tuning_results.csv
+a_share/walkforward_results.csv
+a_share/model_runs.csv
+a_share/model_signal_index.csv
+a_share/model_train_summary.json
+
+# Generated watchlists and the stock profile snapshot rebuilt from vendors.
+a_share/signals/
+a_share/data/stock_profile.csv
+
+# Workbench runtime state.
+workbench/data_packs/
+workbench/exports/
+workbench/tasks.jsonl
+
+# Delivery bundles: repackaged copies of this tree plus multi-GB dataset packs.
+# The sources live in packaging/ (tracked); the bundles do not.
+delivery/QuantDesk/
+delivery/*.zip
+delivery/*.tar.gz
+
+# Scratch outputs some tools write next to the repo root.
+/appendix/
+/_baseline/
+/_bench_raw/
+/tmp_pip/
+/tmp_wheels/
+/tmp_models.json
+/_bench_run.log
+/consensus_view.png
+.pipcache/
+.playwright-cli/
+.workbuddy/
+
+# Live-trading runtime state: minute-bar cache, generated signals/orders, logs.
+live_trading/.cache/
+live_trading/out/
+

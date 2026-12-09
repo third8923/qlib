@@ -1,0 +1,56 @@
+# 券商档案：平安证券与国信证券均提供合规通道。
+# 重要：2026 年程序化交易新规下，普通投资者应使用券商管控的 QMT/PTrade 沙箱策略；
+# 外部 Python 直连 miniQMT 下单属于受限的“外接”模式，需券商单独批准，默认关闭。
+profiles:
+  paper:
+    broker: paper
+    channel: paper
+    mode: local
+    description: 本地模拟盘，默认档案，不连接任何真实账户
+
+  ping_an_ptrade:
+    broker: ping_an
+    name: 平安证券
+    channel: ptrade
+    mode: sandbox_export
+    description: 平安证券 PTrade 云端策略；本地只生成信号文件，策略在券商沙箱内下单
+    account: ""
+    upload_note: 将 out/broker_signals/signal.json 与 templates/ptrade_strategy.py 上传到 PTrade 研究目录
+    indicators_api: builtin   # PTrade 自带 MACD/KDJ/RSI
+
+  ping_an_qmt:
+    broker: ping_an
+    name: 平安证券
+    channel: qmt
+    mode: sandbox_export
+    description: 平安证券 QMT（需向客户经理确认是否开放）；优先使用 QMT 内置策略沙箱
+    account: ""
+    qmt_userdata_path: ""
+    upload_note: 将 templates/qmt_strategy.py 复制到 QMT 策略编辑器并加载 signal.json
+
+  guoxin_qmt:
+    broker: guoxin
+    name: 国信证券
+    channel: qmt
+    mode: sandbox_export
+    description: 国信证券 QMT 内置 Python 策略沙箱，支持完整 XtQuant API
+    account: ""
+    qmt_userdata_path: ""
+    upload_note: 将 templates/qmt_strategy.py 复制到 QMT 策略编辑器并加载 signal.json
+
+  guoxin_ptrade:
+    broker: guoxin
+    name: 国信证券
+    channel: ptrade
+    mode: sandbox_export
+    description: 国信证券 PTrade 云端策略，适合不长期开机的场景
+    account: ""
+    upload_note: 将 out/broker_signals/signal.json 与 templates/ptrade_strategy.py 上传到 PTrade 研究目录
+
+# 外部直连（高风险，默认禁用）：只有券商书面允许“外接”时才可启用。
+external_qmt:
+  broker: guoxin
+  channel: qmt
+  mode: direct
+  requires: allow_external_qmt=true
+  warning: 外部指令生成+miniQMT 转发可能被认定为规避监管，务必先取得券商许可

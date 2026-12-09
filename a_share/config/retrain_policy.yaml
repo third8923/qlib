@@ -1,0 +1,9 @@
+base_config: a_share/config/generated/label5d_rank_lgbm.yaml
+cooldown_days: 14
+degrade_window: 2
+export_watchlist: true
+ic_floor: 0.02
+min_new_days: 20
+provider_uri: ~/.qlib/qlib_data/cn_data
+quarterly: true
+watchlist_topk: 50
