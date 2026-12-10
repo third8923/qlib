@@ -26,9 +26,22 @@ from a_share import package_delivery as pkg
     "a_share/config/generated/models/lgbm_alpha158_20261202_072635.yaml",
     "a_share/retrain_history.jsonl",
     "a_share/retrain_status.md",
+    "a_share/retrain_queue.json",
+    "a_share/retrain_state.json",
+    "a_share/model_train_summary.json",
+    "a_share/model_runs.csv",
+    "a_share/model_signal_index.csv",
+    "a_share/signals/lgbm_alpha158_2026-12-10.csv",
+    "a_share/data/stock_profile.csv",
+    "a_share/model_logs/xgb_cli.json",
     "workbench/tasks.jsonl",
     "workbench/data_packs/cn_data.tar.gz",
     "workbench/exports/signals_x.csv",
+    "live_trading/out/orders.json",
+    "live_trading/.cache/minute.bin",
+    "live_trading/config/ui_overlay.yaml",
+    "qlib/tests/test_config_validation.py",
+    "mlruns/565933208657179974/run_x/artifacts/pred.pkl",
     "mlruns/.trash/junk",
     "a_share/x.swp",
 ])
@@ -42,7 +55,8 @@ def test_excluded_paths(relative):
     "workbench/static/app.js",
     "workbench/templates/index.html",
     "qlib/data/_libs/rolling.cp313-win_amd64.pyd",
-    "mlruns/565933208657179974/run_x/meta.yaml",
+    "live_trading/config/default.yaml",
+    "live_trading/templates/ptrade_strategy.py",
     "scripts/dump_bin.py",
 ])
 def test_included_paths(relative):
@@ -52,6 +66,12 @@ def test_included_paths(relative):
 # ---------------------------------------------------------------------------
 # plan
 # ---------------------------------------------------------------------------
+def test_bundle_is_source_only():
+    assert "live_trading" in pkg.INCLUDE_TREES
+    assert "mlruns" not in pkg.INCLUDE_TREES
+    assert "tests" in pkg.EXCLUDE_DIRS
+
+
 def test_plan_records_files_and_bytes(tmp_path: Path, monkeypatch):
     repo = tmp_path / "repo"
     (repo / "a_share").mkdir(parents=True)

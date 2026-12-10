@@ -1,12 +1,13 @@
-"""Build the QuantDesk delivery bundle from this working tree.
+"""Build a clean, source-only QuantDesk delivery bundle from this working tree.
 
 What it does
 ------------
-1. **Collects** the runtime tree: ``qlib`` (with its native extensions), the
-   ``a_share`` adaptation layer, ``workbench``, ``scripts``, the curated
-   ``mlruns`` history and the launcher scripts from ``packaging/``.
+1. **Collects** the runtime code: ``qlib`` (with its native extensions), the
+   ``a_share`` adaptation layer, ``workbench``, ``live_trading``, ``scripts``
+   and the launcher scripts from ``packaging/``.
 2. **Excludes** everything that is generated, machine-specific or wasteful:
-   ``__pycache__``, ``.pyc``, run logs, tuning/walk-forward scratch configs,
+   ``__pycache__``, ``.pyc``, stock data and signal CSVs, experiment/runtime
+   logs (``mlruns``), test fixtures, tuning/walk-forward scratch configs,
    multi-hundred-megabyte data packs and the previous delivery zips.
 3. **Stages** the tree under ``delivery/QuantDesk/`` so it can be inspected and
    launched before zipping.
@@ -58,8 +59,8 @@ INCLUDE_TREES: tuple[str, ...] = (
     "qlib",
     "a_share",
     "workbench",
+    "live_trading",
     "scripts",
-    "mlruns",
 )
 
 #: Launcher/support files that come from ``packaging/`` rather than the tree.
@@ -75,12 +76,16 @@ PACKAGING_FILES: tuple[str, ...] = (
 #: Directory names skipped anywhere in the tree.
 EXCLUDE_DIRS: frozenset[str] = frozenset({
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ipynb_checkpoints",
-    ".git", "node_modules", ".trash",
+    ".git", "node_modules", ".trash", "tests", ".cache", "mlruns",
 })
 
-#: File suffixes skipped anywhere in the tree.
+#: File suffixes skipped anywhere in the tree.  Data/model/signal artefacts are
+#: generated on the target machine and must never leave this one.
 EXCLUDE_SUFFIXES: frozenset[str] = frozenset({
     ".pyc", ".pyo", ".pyd.tmp", ".log", ".swp", ".tmp", ".bak",
+    ".csv", ".jsonl", ".pkl", ".hd5", ".h5", ".bin", ".npy", ".npz",
+    ".parquet", ".feather", ".db", ".sqlite", ".sqlite3",
+    ".tar", ".gz", ".zip", ".7z",
 })
 
 #: Paths (relative to the repo root) skipped even when they live in an include tree.
@@ -88,13 +93,24 @@ EXCLUDE_PATHS: tuple[str, ...] = (
     # Regenerated on first run; the curated configs above stay.
     "a_share/config/walkforward",
     "a_share/config/generated/models",
-    # Runtime state: the delivered bundle starts from the curated history.
+    # Runtime state and generated market/signal snapshots.
     "a_share/retrain_history.jsonl",
     "a_share/retrain_status.md",
+    "a_share/retrain_queue.json",
+    "a_share/retrain_state.json",
+    "a_share/model_train_summary.json",
+    "a_share/signals",
+    "a_share/model_logs",
+    "a_share/tuning_logs",
+    "a_share/walkforward_logs",
+    "a_share/data/stock_profile.csv",
     "workbench/tasks.jsonl",
     "workbench/data_packs",
     # Exports are regenerable demo artefacts.
     "workbench/exports",
+    # Live-trading runtime state; the shipped configs stay.
+    "live_trading/out",
+    "live_trading/config/ui_overlay.yaml",
 )
 
 #: Large binary artefacts that are delivered separately, never inside the zip.
