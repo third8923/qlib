@@ -25,6 +25,7 @@ pyarrow
 pydantic-settings
 setuptools-scm
 matplotlib
+Pillow>=10
 joblib
 gym
 fire

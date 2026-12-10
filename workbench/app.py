@@ -22,6 +22,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from a_share._core import yamlio
 
 from workbench import paths
+from workbench.api import cover as cv
 from workbench.api import data as d
 from workbench.api import exports as ex
 from workbench.api import live as lv
@@ -134,6 +135,13 @@ def create_app() -> Flask:
                 request.args.get("codes", ""),
                 request.args.get("format", "html"),
             )
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/signals/article/cover.png")
+    def api_signal_article_cover():
+        try:
+            return cv.cover_response(request.args.get("date"))
         except Exception as exc:  # noqa: BLE001
             return _fail(exc)
 

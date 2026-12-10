@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +49,14 @@ def _num(value: Any, digits: int = 2) -> str:
 def _pct(value: Any, digits: int = 2) -> str:
     number = metric_vocab.as_float(value)
     return "—" if number is None else f"{number * 100:.{digits}f}%"
+
+
+def _signed_pct(value: Any, digits: int = 2) -> str:
+    """Positive numbers carry an explicit ``+`` for plain-text readers."""
+    number = metric_vocab.as_float(value)
+    if number is None:
+        return "—"
+    return f"{'+' if number > 0 else ''}{number * 100:.{digits}f}%"
 
 
 def _mv(value: Any) -> str:
@@ -283,7 +292,12 @@ _HTML_SHELL = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 body{margin:0;background:#f5f6f8;color:#222;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.7}
 .bar{position:sticky;top:0;z-index:9;background:#111827;color:#fff;padding:10px 16px;text-align:center}
 .bar button{background:#4f8cff;border:0;color:#fff;border-radius:6px;padding:8px 18px;font-size:14px;cursor:pointer}
+.bar button.alt{background:#e9b949;color:#1f2d3d;margin-left:6px}
+.bar a{display:inline-block;margin-left:6px;background:#fff;color:#111827;border-radius:6px;padding:8px 18px;font-size:14px;text-decoration:none}
 .wrap{max-width:677px;margin:18px auto;background:#fff;padding:26px 22px;box-shadow:0 2px 12px rgba(0,0,0,.06)}
+.empanel{max-width:677px;margin:0 auto 18px;background:#fff;padding:12px 22px;font-size:12px;color:#5b6676}
+.empanel summary{cursor:pointer;font-weight:600;color:#1f2d3d}
+.empanel textarea{width:100%;box-sizing:border-box;margin-top:10px;padding:10px;font-size:12px;line-height:1.6;border:1px solid #dfe5ee;border-radius:6px;font-family:inherit;resize:vertical}
 .kicker{color:#4f8cff;font-size:12px;letter-spacing:2px;font-weight:700}
 h1{font-size:23px;margin:8px 0 6px;line-height:1.4}
 .meta{color:#888;font-size:12px;margin:0 0 18px}
@@ -300,9 +314,12 @@ td:nth-child(3),td:nth-child(4){text-align:left}
 .foot{margin-top:22px;text-align:center;color:#aaa;font-size:11px}
 @media(max-width:600px){.metrics{grid-template-columns:repeat(2,1fr)}table{font-size:11px}}
 </style></head><body>
-<div class="bar"><button onclick="copyAll()">复制全文（粘贴到公众号）</button></div>
+<div class="bar"><button onclick="copyAll()">复制全文（公众号）</button><button class="alt" onclick="copyEM()">复制东方财富版</button><a href="/api/signals/article/cover.png" download>下载封面图（Top10）</a></div>
 <div class="wrap" id="article">__BODY__</div>
+<details class="empanel"><summary>东方财富版纯文本预览（表格已转为逐行清单，避免粘贴错位）</summary><textarea id="emText" rows="18" readonly></textarea></details>
 <script>
+const EM_TEXT = __EM_JSON__;
+document.getElementById('emText').value = EM_TEXT;
 function copyAll(){
   var el=document.getElementById('article');
   var range=document.createRange();range.selectNodeContents(el);
@@ -310,6 +327,18 @@ function copyAll(){
   try{document.execCommand('copy');alert('已复制，可直接粘贴到公众号编辑器');}
   catch(e){alert('复制失败，请手动 Ctrl+A / Ctrl+C');}
   sel.removeAllRanges();
+}
+function copyEM(){
+  var ta=document.getElementById('emText');
+  function fallback(){
+    ta.focus();ta.select();
+    try{document.execCommand('copy');alert('已复制东方财富纯文本版，直接粘贴即可');}
+    catch(e){alert('复制失败，请在下方文本框中手动全选复制');}
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(EM_TEXT).then(
+      function(){alert('已复制东方财富纯文本版，直接粘贴即可');}, fallback);
+  }else{fallback();}
 }
 </script></body></html>"""
 
@@ -363,9 +392,14 @@ def _article_body(ctx: dict[str, Any]) -> str:
 
 def build_article_html(file: str | None, codes: list[str] | None) -> str:
     ctx = _context(file, codes)
+    em_text = _article_em_text(ctx)
+    # JSON keeps newlines/quotes intact; escape closing tags so the string
+    # cannot terminate the surrounding <script> block.
+    em_json = json.dumps(em_text, ensure_ascii=False).replace("</", "<\\/")
     return (_HTML_SHELL
             .replace("__TITLE__", html.escape(ctx["title"]))
-            .replace("__BODY__", _article_body(ctx)))
+            .replace("__BODY__", _article_body(ctx))
+            .replace("__EM_JSON__", em_json))
 
 
 def build_article_md(file: str | None, codes: list[str] | None) -> str:
@@ -418,6 +452,53 @@ def build_article_md(file: str | None, codes: list[str] | None) -> str:
     return "\n".join(lines)
 
 
+def _article_em_text(ctx: dict[str, Any]) -> str:
+    """Plain text for 东方财富: one stock per line, no tables or tab stops.
+
+    The 东方财富 editor strips HTML tables and turns Markdown pipes into
+    ragged columns.  Full-width ``｜`` separators plus one line per stock keep
+    the pasted result aligned without relying on monospace fonts.
+    """
+    signal, rows = ctx["sig"], ctx["rows"]
+    consensus_rows = signal.get("file") == CONSENSUS_KEY
+    lines = [
+        ctx["title"],
+        "",
+        f"信号日期：{signal['date']}　入选 {len(rows)} 只　模型：{ctx['model_desc']}",
+        "",
+        "策略表现快照",
+    ]
+    lines += [f"{k}：{v}" for k, v in _metric_pairs(ctx["m"])]
+    lines += ["", "高共识排名（票数优先、平均名次次之）"
+              if consensus_rows else "入选清单", ""]
+    for row in rows:
+        parts = [
+            f"{row.get('rank', '')}、{row.get('name', '')}（{row.get('code', '')}）",
+            str(row.get("industry") or "—"),
+            str(row.get("board") or "—"),
+        ]
+        if consensus_rows:
+            parts.append(f"{row.get('votes', '')}票")
+        parts += [
+            f"现价{_num(row.get('$close'), 3)}元",
+            f"涨跌{_signed_pct(row.get('$change'))}",
+            f"得分{_num(row.get('score'), 4)}",
+        ]
+        lines.append("｜".join(parts))
+    lines += [
+        "", f"方法与口径：{ctx['method_desc']}",
+        "风险提示：单季度样本年化指标会被放大，不可外推为长期收益预期；"
+        f"行业/估值/换手率为资料快照（{signal.get('profile_date') or '随数据包生成'}），"
+        "并非信号日截面值。本文仅供量化研究，不构成任何投资建议。",
+        "", "QuantDesk · qlib A股量化工作台",
+    ]
+    return "\n".join(lines)
+
+
+def build_article_em(file: str | None, codes: list[str] | None) -> str:
+    return _article_em_text(_context(file, codes))
+
+
 def article_response(file: str | None, codes_str: str, fmt: str = "html") -> Response:
     codes = [x.strip() for x in (codes_str or "").split(",") if x.strip()]
     fmt = (fmt or "html").lower()
@@ -431,4 +512,11 @@ def article_response(file: str | None, codes_str: str, fmt: str = "html") -> Res
         )
     if fmt == "html":
         return Response(build_article_html(file, codes), mimetype="text/html; charset=utf-8")
+    if fmt in ("em", "eastmoney", "txt"):
+        name = f"article_{_safe_name(signal['date'])}_{len(rows)}_eastmoney.txt"
+        return Response(
+            build_article_em(file, codes),
+            mimetype="text/plain",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
     raise ValueError(f"不支持的文章格式: {fmt}")

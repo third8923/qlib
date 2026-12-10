@@ -1,7 +1,9 @@
 """WeChat article generation must follow the latest consensus ranking."""
 from __future__ import annotations
 
-from workbench.api import exports
+from PIL import Image
+
+from workbench.api import cover, exports
 
 
 def _board():
@@ -64,3 +66,35 @@ def test_article_markdown_uses_consensus_ranking(monkeypatch):
     assert "600703" in md
     assert "601231" not in md
     assert "贵州茅台" not in md
+
+
+def test_eastmoney_text_is_plain_lines(monkeypatch):
+    monkeypatch.setattr(exports.d, "consensus", lambda date=None: _board())
+    text = exports.build_article_em("__consensus__", [])
+    assert "\t" not in text and "|" not in text
+    assert "1、三安光电（600703）" in text
+    assert "3票" in text
+    assert "600519" not in text
+    assert "复制" not in text
+
+
+def test_article_html_embeds_eastmoney_copy(monkeypatch):
+    monkeypatch.setattr(exports.d, "consensus", lambda date=None: _board())
+    html = exports.build_article_html(None, [])
+    assert "复制东方财富版" in html
+    assert "下载封面图（Top10）" in html
+    assert "const EM_TEXT =" in html
+    assert "1、三安光电（600703）" in html
+
+
+def test_cover_uses_consensus_top10(monkeypatch, tmp_path):
+    board = _board()
+    board["stocks"] = board["stocks"] * 4
+    for i, row in enumerate(board["stocks"], 1):
+        row["rank"] = i
+    monkeypatch.setattr(cover.d, "consensus", lambda date=None: board)
+    monkeypatch.setattr(cover.paths, "EXPORTS", tmp_path)
+    path = cover.build_cover()
+    assert path.name == "cover_consensus_2026-12-10.png"
+    with Image.open(path) as image:
+        assert image.size == (1280, 720)
