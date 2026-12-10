@@ -1,0 +1,14 @@
+# A-share data sources
+baostock>=0.8.9
+akshare>=1.12.0
+
+# Core qlib runtime (see root pyproject.toml for full list)
+# Install qlib itself via: pip install -e .
+pandas>=1.1
+numpy
+pyyaml
+ruamel.yaml>=0.17.38
+fire
+loguru
+tqdm
+lightgbm

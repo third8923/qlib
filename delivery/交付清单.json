@@ -1,0 +1,61 @@
+{
+  "QuantDesk-v1.0.zip": {
+    "size_bytes": 21103559,
+    "sha256": "22ad028a28409cffdb981dba076a1778c4eede84b3922bfd2864dbbcfd739ce8"
+  },
+  "QuantDesk-v1.1.zip": {
+    "size_bytes": 21147415,
+    "sha256": "3be4dc5d95bcd7e0e914e51be1a68f852a43eb7ac5606e1095bf7c4b196b514a"
+  },
+  "QuantDesk-v1.2.zip": {
+    "size_bytes": 87148541,
+    "sha256": "a6fa345355260c6e993fdf6e339c31ef749cb9998b4a9d0071760a9f204ec734"
+  },
+  "cn_data_2026-11-27.tar.gz": {
+    "size_bytes": 568213264,
+    "sha256": "09ffc322c7c4093b3703b906b2c1aa98b87bab21080b5a50d6c73eadb43d9b1f"
+  },
+  "QuantDesk-v1.2.1.zip": {
+    "size_bytes": 87176689,
+    "sha256": "ae9666ee7f435f3272642cf94bc6f09e5c94eb7f32ca366a6199d1969555b8de"
+  },
+  "QuantDesk-v1.2.2.zip": {
+    "size_bytes": 88772311,
+    "sha256": "a4d002bdf80dae850cfcf43964f68663b53e71ac90fed818c49a55c0d492e711"
+  },
+  "QuantDesk-v1.2.3.zip": {
+    "size_bytes": 88788681,
+    "sha256": "0d776432b7bdff078dbab0e463a301538aded8c0ebfb2a631a70b68f4155ee67"
+  },
+  "QuantDesk-v1.2.4.zip": {
+    "size_bytes": 88810235,
+    "sha256": "01ce740a12387fb0273de03f0d13e738f6e644093681eb600109ba6217f302e4"
+  },
+  "QuantDesk-v1.2.5.zip": {
+    "size_bytes": 112311700,
+    "sha256": "8e025af0b35af0661d0b868e568f2434f76bcb99f834b53c78fe4db0b84c8818"
+  },
+  "QuantDesk-v1.2.6.zip": {
+    "size_bytes": 112311903,
+    "sha256": "feb7f9c10331ea17e17e59818ffd139aade1987dd43c74f4026752df369681bb"
+  },
+  "QuantDesk-v1.3.0.zip": {
+    "size_bytes": 112322888,
+    "sha256": "b59928fbd46496088a382d6a0f852351a9278f0ff6868ab4c0c2b1ff10553db2"
+  },
+  "QuantDesk-v1.3.1.zip": {
+    "size_bytes": 112328103,
+    "sha256": "830ad4693688f8fa5cc11fe327fd53c3f3f9f406177b01efef74f8edef73cdb7"
+  },
+  "QuantDesk-v1.3.2.zip": {
+    "size_bytes": 112334255,
+    "sha256": "40700cd04c5549f5fc2ffe2afe95589712b4998f0cd202b63785ae719775be21"
+  },
+  "QuantDesk-v1.3.3.zip": {
+    "size_bytes": 47427819,
+    "sha256": "62dcf8def1ef66d74d9f6ec13ee9c93c4363f6f82d9062bb267dc9b104ea23bb",
+    "version": "1.3.3",
+    "built": "2026-12-06 22:37:19",
+    "files": 1156
+  }
+}

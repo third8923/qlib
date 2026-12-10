@@ -1,0 +1,77 @@
+# QuantDesk 实时交易配置（所有关键参数均可改，不需要改代码）
+signal:
+  source: consensus          # consensus | csv
+  min_votes: 4               # 多模型共识最低票数
+  min_vote_ratio: 0.60       # 票数 / 模型数最低比例
+  top_n: 20                  # 最多处理多少只高共识标的
+  signal_date: latest        # latest | YYYY-MM-DD
+  csv_path: ""               # source=csv 时读取的信号文件
+
+data:
+  provider: akshare          # akshare | synthetic
+  seed: 7                    # synthetic 数据源随机种子
+  cache_dir: live_trading/.cache
+  periods: [1, 5, 15, 30, 60]
+  history_bars: 160
+  adjust: ""                 # 交易价必须用不复权行情，避免与信号价 / 涨跌停判定错位
+  request_timeout: 15
+  max_retries: 2
+
+# 共振规则：每条规则可指定指标、周期、方向；require_all_rules=true 时全部规则同时满足才确认。
+# 买入示例：MACD 在 1/5/60 分钟金叉，KDJ 在 1/5/15 分钟金叉，RSI 在 5/15/60 分钟从超卖回升。
+resonance:
+  min_periods: 3             # 任一确认信号至少要有 3 个周期共振
+  buy:
+    require_all_rules: true
+    rules:
+      - indicator: macd
+        periods: [1, 5, 60]
+        direction: golden
+      - indicator: kdj
+        periods: [1, 5, 15]
+        direction: golden
+      - indicator: rsi
+        periods: [5, 15, 60]
+        direction: golden
+  sell:
+    require_all_rules: true
+    rules:
+      - indicator: macd
+        periods: [1, 5, 60]
+        direction: death
+      - indicator: kdj
+        periods: [1, 5, 15]
+        direction: death
+      - indicator: rsi
+        periods: [5, 15, 60]
+        direction: death
+    # 买卖对称：同样要求至少 3 个周期共振，避免单周期假信号
+    any_rule: false
+
+broker:
+  profile: ping_an_ptrade    # 见 brokers.yaml
+  profiles_file: live_trading/config/brokers.yaml
+  dry_run: true              # true 只生成信号文件，不下单
+  allow_external_qmt: false  # 外部 Python 直连 QMT 属于受监管的“外接”，默认禁止
+
+risk:
+  initial_cash: 1000000       # 模拟盘初始资金；修改后需「重置账本」才会生效
+  max_positions: 5
+  position_pct: 0.15
+  max_order_value: 50000
+  stop_loss_pct: -0.05
+  take_profit_pct: 0.08
+  t_plus_1: true
+  price_limit_pct: 0.098
+  order_cooldown_seconds: 60
+  reject_st: true
+  reject_bse: true
+
+execution:
+  market_hours: ["09:30-11:30", "13:00-15:00"]
+  loop_interval_seconds: 30
+  log_dir: live_trading/out/logs
+  ledger_file: live_trading/out/ledger.json      # 账本持久化，UI 刷新后仍可看到持仓/订单
+  signal_export: live_trading/out/signals.json
+  order_export: live_trading/out/orders.json
+  broker_signal_dir: live_trading/out/broker_signals

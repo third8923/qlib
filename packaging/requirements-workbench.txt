@@ -1,0 +1,35 @@
+# Runtime dependencies for the QuantDesk workbench.
+# The qlib runtime itself is bundled in ./qlib ; do not pip install qlib here.
+flask>=2.2,<4
+ruamel.yaml>=0.17.38
+pyyaml
+pandas>=1.1
+numpy
+requests
+lightgbm
+xgboost
+catboost
+torch
+torchvision
+onnxruntime
+scipy
+scikit-learn
+mlflow<3.13
+filelock>=3.16.0,<3.30
+redis
+dill
+python-redis-lock
+pymongo
+cvxpy
+pyarrow
+pydantic-settings
+setuptools-scm
+matplotlib
+Pillow>=10
+joblib
+gym
+fire
+loguru
+tqdm
+baostock>=0.8.9
+akshare>=1.12.0
