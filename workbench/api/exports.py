@@ -59,17 +59,29 @@ def _mv(value: Any) -> str:
 # signal selection
 # ---------------------------------------------------------------------------
 def _find_signal(file: str | None) -> dict[str, Any]:
-    """Resolve a ``file`` token (a name, ``__consensus__`` or ``__day__@date``)."""
-    if file == CONSENSUS_KEY:
+    """Resolve a ``file`` token (a name, ``__consensus__`` or ``__day__@date``).
+
+    Articles always default to the *latest* cross-model consensus board; a bare
+    single-model watchlist is only used when the caller explicitly names it.
+    """
+    if not file or file == CONSENSUS_KEY:
         board = d.consensus()
-        rows = board.get("stocks", [])
-        if not rows:
+        all_rows = board.get("stocks", [])
+        if not all_rows:
             raise ValueError("尚未生成模型共识信号")
+        model_count = len(board.get("model_ids", []))
+        if model_count < 2 or board.get("multi_model") is False:
+            raise ValueError("最新信号日只有单模型信号，尚未形成多模型共识；请先重训全部模型")
+        # "共识" means at least two independent models picked the same name.
+        rows = [r for r in all_rows if int(r.get("votes") or 0) >= 2]
+        if not rows:
+            raise ValueError("最新信号日没有多模型共同入选的标的，暂不能生成共识文章")
         return {
             "file": CONSENSUS_KEY,
             "date": board.get("date", ""),
             "count": len(rows),
             "rows": rows,
+            "model_count": model_count,
             "profile_date": rows[0].get("snapshot_date", ""),
         }
     if file == DAY_KEY or (isinstance(file, str) and file.startswith(DAY_KEY + "@")):
@@ -195,12 +207,14 @@ def _article_copy(file: str | None, row_count: int, signal: dict[str, Any]) -> d
     """Title and prose that differ per signal source."""
     date = signal["date"]
     if file == CONSENSUS_KEY:
+        model_count = int(signal.get("model_count") or 0)
         return {
             "title": f"【多模型共识】{date} A股高共识 {row_count} 只",
-            "model_desc": "多模型共识 · Alpha158/TS + 5 日标签",
+            "model_desc": f"最新信号日多模型共识 · {model_count or '多'} 个模型 · Alpha158/TS + 5 日标签",
             "method_desc": (
-                "横截面 Alpha158/TS 因子，7 个模型各自独立打分出票，按共同入选次数与平均排名形成共识强度；"
-                "红涨绿跌遵循 A 股习惯。"
+                f"以最新信号日 {date} 为准，{model_count or '多'} 个模型各自独立打分出票；"
+                "取至少 2 个模型共同入选的标的，按共识票数优先、跨模型平均排名次之排序，"
+                "表格同时展示票数与各模型名次。红涨绿跌遵循 A 股习惯。"
             ),
         }
     if str(file or "").startswith(DAY_KEY):
@@ -292,6 +306,7 @@ def _article_body(ctx: dict[str, Any]) -> str:
         f'<div class="metric"><span>{html.escape(k)}</span><b>{html.escape(v)}</b></div>'
         for k, v in _metric_pairs(metrics)
     )
+    consensus_rows = signal.get("file") == CONSENSUS_KEY
     table_rows = []
     for row in rows:
         cells = [
@@ -300,20 +315,30 @@ def _article_body(ctx: dict[str, Any]) -> str:
             html.escape(str(row.get("name", ""))),
             html.escape(str(row.get("industry", ""))),
             html.escape(str(row.get("board", ""))),
+        ]
+        if consensus_rows:
+            cells.append(html.escape(str(row.get("votes", ""))))
+        cells += [
             _num(row.get("$close"), 3),
             f'<span style="color:{_change_color(row.get("$change"))}">'
             f'{_pct(row.get("$change"))}</span>',
             _num(row.get("score"), 4),
         ]
         table_rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+    if consensus_rows:
+        header = ("<tr><th>#</th><th>代码</th><th>简称</th><th>行业</th><th>板块</th>"
+                  "<th>票数</th><th>最新价</th><th>涨跌幅</th><th>均分</th></tr>")
+    else:
+        header = ("<tr><th>#</th><th>代码</th><th>简称</th><th>行业</th><th>板块</th>"
+                  "<th>最新价</th><th>涨跌幅</th><th>得分</th></tr>")
 
     return f"""
 <div class="kicker">QUANT DESK · 量化信号</div>
 <h1>{html.escape(ctx['title'])}</h1>
 <p class="meta">信号日期：{html.escape(str(signal['date']))}　|　入选 {len(rows)} 只　|　模型：{html.escape(ctx['model_desc'])}</p>
 <div class="metrics">{metric_html}</div>
-<h2>入选清单</h2>
-<table><thead><tr><th>#</th><th>代码</th><th>简称</th><th>行业</th><th>板块</th><th>最新价</th><th>涨跌幅</th><th>得分</th></tr></thead><tbody>{''.join(table_rows)}</tbody></table>
+<h2>{'高共识排名' if consensus_rows else '入选清单'}</h2>
+<table><thead>{header}</thead><tbody>{''.join(table_rows)}</tbody></table>
 <div class="note">
   <b>方法与口径</b>：{html.escape(ctx['method_desc'])}<br>
   <b>风险提示</b>：单季度样本年化指标会被放大，不可外推为长期收益预期；行业/估值/换手率为资料快照（{html.escape(str(signal.get('profile_date') or '随数据包生成'))}），并非信号日截面值。本文仅供量化研究，不构成任何投资建议。
@@ -343,15 +368,29 @@ def build_article_md(file: str | None, codes: list[str] | None) -> str:
         "|---|---:|",
     ]
     lines += [f"| {k} | {v} |" for k, v in _metric_pairs(metrics)]
-    lines += ["", "## 入选清单", "",
-              "| # | 代码 | 简称 | 行业 | 板块 | 最新价 | 涨跌幅 | 得分 |",
-              "|---:|---|---|---|---|---:|---:|---:|"]
-    for row in rows:
-        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
-            row.get("rank", ""), row.get("code", ""), row.get("name", ""),
-            row.get("industry", ""), row.get("board", ""),
-            _num(row.get("$close"), 3), _pct(row.get("$change")), _num(row.get("score"), 4),
-        ))
+    consensus_rows = signal.get("file") == CONSENSUS_KEY
+    if consensus_rows:
+        lines += ["", "## 高共识排名", "",
+                  "| # | 代码 | 简称 | 行业 | 板块 | 票数 | 最新价 | 涨跌幅 | 均分 |",
+                  "|---:|---|---|---|---|---:|---:|---:|---:|"]
+        for row in rows:
+            lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                row.get("rank", ""), row.get("code", ""), row.get("name", ""),
+                row.get("industry", ""), row.get("board", ""), row.get("votes", ""),
+                _num(row.get("$close"), 3), _pct(row.get("$change")),
+                _num(row.get("score"), 4),
+            ))
+    else:
+        lines += ["", "## 入选清单", "",
+                  "| # | 代码 | 简称 | 行业 | 板块 | 最新价 | 涨跌幅 | 得分 |",
+                  "|---:|---|---|---|---|---:|---:|---:|"]
+        for row in rows:
+            lines.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                row.get("rank", ""), row.get("code", ""), row.get("name", ""),
+                row.get("industry", ""), row.get("board", ""),
+                _num(row.get("$close"), 3), _pct(row.get("$change")),
+                _num(row.get("score"), 4),
+            ))
     lines += [
         "", "---", "",
         f"**方法与口径**：{ctx['method_desc']}",

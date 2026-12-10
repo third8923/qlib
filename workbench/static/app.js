@@ -295,8 +295,10 @@ function exportSig(fmtType){
   post('/api/signals/export',{file:SIG_FILE,codes,format:fmtType}).then(j=>{window.location.href=j.download_url;toast('已生成 '+j.name+'（'+j.rows+' 行）','ok');}).catch(e=>toast(e.message,'err'));
 }
 function sigArticle(fmtType){
-  const codes=sigCodes();if(!codes.length){toast('请先勾选需要生成的信号','err');return;}
-  const q='file='+encodeURIComponent(SIG_FILE)+'&codes='+encodeURIComponent(codes.join(','))+'&format='+fmtType;
+  // 文章固定使用最新信号日的多模型共识排名；在共识看板中勾选时按所选标的裁剪，
+  // 在其他页面（当日全部 / 单模型）则输出完整共识榜，避免混入旧信号日的单模型清单。
+  const codes=SIG_FILE==='__consensus__'?sigCodes():[];
+  const q='file=__consensus__&codes='+encodeURIComponent(codes.join(','))+'&format='+fmtType;
   if(fmtType==='html')window.open('/api/signals/article?'+q,'_blank');else window.location.href='/api/signals/article?'+q;
 }
 
@@ -322,7 +324,7 @@ function setSigSort(v){CACHE.sigSort=v;SIG_READY=false;SIG_SEL.clear();vSignals(
 function setSigQuery(v){CACHE.sigQuery=v;SIG_READY=false;SIG_SEL.clear();vSignals();}
 function openSignalDay(){CACHE.sigTab='day';CACHE.sigDate='';go('signals');}
 function sigTabs(){const t=CACHE.sigTab==='consensus'?'consensus':CACHE.sigTab==='detail'?'detail':'day';return `<div class="tabs"><div class="tab ${t==='day'?'active':''}" onclick="setSigTab('day')">当日全部 <span class="pill run" style="margin-left:6px">最新信号日</span></div><div class="tab ${t==='detail'?'active':''}" onclick="setSigTab('detail')">单模型明细</div><div class="tab ${t==='consensus'?'active':''}" onclick="setSigTab('consensus')">共识看板 <span class="pill run" style="margin-left:6px">跨模型</span></div></div>`;}
-function sigActions(chosen,total){return `<span class="pill">已选 ${chosen}/${total}</span><button class="btn" onclick="toggleAllSig(true)">全选</button><button class="btn" onclick="toggleAllSig(false)">清空</button><button class="btn" onclick="go('live')">送入实时交易</button><button class="btn primary" onclick="exportSig('csv')">导出 CSV</button><button class="btn" onclick="exportSig('xlsx')">导出 Excel</button><button class="btn" onclick="sigArticle('html')">公众号文章</button><button class="btn" onclick="sigArticle('md')">下载 Markdown</button>`;}
+function sigActions(chosen,total){return `<span class="pill">已选 ${chosen}/${total}</span><button class="btn" onclick="toggleAllSig(true)">全选</button><button class="btn" onclick="toggleAllSig(false)">清空</button><button class="btn" onclick="go('live')">送入实时交易</button><button class="btn primary" onclick="exportSig('csv')">导出 CSV</button><button class="btn" onclick="exportSig('xlsx')">导出 Excel</button><button class="btn" onclick="sigArticle('html')">公众号文章（最新共识）</button><button class="btn" onclick="sigArticle('md')">下载 Markdown（最新共识）</button>`;}
 function heatColor(rank){if(rank<=3)return 'linear-gradient(135deg,rgba(233,185,73,.78),rgba(233,185,73,.22))';if(rank<=10)return 'linear-gradient(135deg,rgba(79,140,255,.62),rgba(79,140,255,.16))';return 'rgba(79,140,255,.09)';}
 
 async function vSignals(){
@@ -361,7 +363,8 @@ async function renderDayBoard(sigs){
       <div style="font-size:11px;color:var(--txt3);margin-top:5px">${lag?`信号日落后数据日；模型预测止于该日，需重训后才会出现更新信号。`:'信号日与数据集同步。'}</div>
     </div>
     <div class="field" style="max-width:280px;margin:0"><label>信号日期</label><select onchange="setSigDate(this.value)">${day.dates.map(d=>`<option value="${esc(d)}" ${d===date?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
-    ${lag?`<button class="btn primary" onclick="confirmRefreshSignals('${esc(day.data_date)}')">重训并生成 ${esc(day.data_date)} 信号</button>`:''}
+    <div class="field" style="max-width:220px;margin:0"><label>重训截止日（留空=最新数据日）</label><input id="sigRefreshEnd" placeholder="${esc(day.data_date||'最新数据日')}" value=""></div>
+    <button class="btn primary" onclick="confirmRefreshSignals()">重训并生成最新信号</button>
   </div></div>`;
   h+='<div class="grid g4">'+[
     ['全部标的',String(st.stock_count||0),C.accent],['参与模型',String(st.model_count||0),C.cyan],
@@ -390,9 +393,12 @@ async function renderDayBoard(sigs){
   h+='<div style="margin-top:14px">'+card(`全部信号 · ${visible.length} 只 / 共 ${all.length} 只`,`<div class="tbl-wrap" style="max-height:none"><table><thead><tr>${headRow}</tr></thead><tbody>${bodyRows}</tbody></table></div>`,'该信号日全部模型榜单并集 · 勾选后可批量导出 / 生成文章','红涨绿跌')+'</div>';
   $('#content').innerHTML=h;
 }
-function confirmRefreshSignals(date){
-  if(confirm(`将按数据集 ${date} 重新训练全部 7 个模型并生成新信号？训练耗时较长（GPU 模型数分钟到数十分钟），旧信号文件保留。`))
-    launch('refresh_signals',{end:date,topk:30});
+function confirmRefreshSignals(){
+  const el=document.getElementById('sigRefreshEnd');
+  const date=(el&&el.value||'').trim();
+  const target=date||'最新数据日';
+  if(confirm(`将按 ${target} 重新训练全部 7 个模型并生成新信号？训练耗时较长（GPU 模型数分钟到数十分钟），旧信号文件保留；留空时自动使用数据集最新交易日。`))
+    launch('refresh_signals',date?{end:date,topk:30}:{topk:30});
 }
 
 function renderSignalDetail(sigs){
@@ -427,7 +433,7 @@ async function renderConsensusBoard(){
   const chosen=sigCodes().length,allChecked=visible.length>0&&chosen===visible.length;
   let h=head('信号看板 · 共识看板','跨模型共同选中标的 · 票数优先 / 平均排名次之',sigActions(chosen,visible.length));
   h+=sigTabs();
-  h+=`<div class="field" style="max-width:260px"><label>最少共识票数</label><select onchange="setConsensusMin(this.value)">${[1,2,3,4,5,6,7].filter(n=>n<=st.model_count).map(n=>`<option value="${n}" ${n===min?'selected':''}>${n} 票及以上</option>`).join('')}</select><div class="hint">信号日 ${esc(c.date||'—')} · 共 ${st.model_count} 个模型参与</div></div>`;
+  h+=`<div class="field" style="max-width:260px"><label>最少共识票数</label><select onchange="setConsensusMin(this.value)">${[1,2,3,4,5,6,7].filter(n=>n<=st.model_count).map(n=>`<option value="${n}" ${n===min?'selected':''}>${n} 票及以上</option>`).join('')}</select><div class="hint">信号日 ${esc(c.date||'—')} · 共 ${st.model_count} 个模型参与${c.multi_model===false?' · 仅有单模型信号，需重训全部模型后形成共识':''}</div></div>`;
   h+='<div class="grid g4">'+[
     ['≥2 票标的',String(st.multi_count||0),C.accent],
     [st.model_count+'/'+st.model_count+' 满票',String(st.perfect_count||0),C.gold],
@@ -627,8 +633,10 @@ async function liveConsole(cfg,st){
 function statusPill(s){const m={submitted:['ok','已提交'],rejected:['fail','被拒绝'],no_signal:['idle','无信号']};const x=m[s]||['idle',s||'—'];return `<span class="pill ${x[0]}">${x[1]}</span>`;}
 async function liveDemo(){
   toast('正在运行合成行情演示…');
-  try{const r=await post('/api/live/demo',{});const d=(r.results||[])[0]||{};
-    toast(d.status==='submitted'?`演示完成：${d.side} ${d.quantity} 股（模拟盘）`:'演示完成，本次未触发下单','ok');LIVE_TAB='results';vLive();
+  try{const r=await post('/api/live/demo',{});
+    if(r.status==='skipped'){toast(r.message||'当前没有可演示的共识候选','err');LIVE_TAB='candidates';vLive();return;}
+    const d=(r.results||[])[0]||{};
+    toast(d.status==='submitted'?`演示完成：${d.symbol} ${d.side} ${d.quantity} 股（模拟盘）`:'演示完成，本次未触发下单','ok');LIVE_TAB='results';vLive();
   }catch(e){toast(e.message,'err');}
 }
 async function liveScan(){
@@ -658,7 +666,7 @@ function liveConfigView(cfg){
   h+=card('信号源与分时数据',`
     <div class="grid g2">
       <div class="field"><label>信号源</label><select id="lv_sig_source"><option value="consensus" ${c.signal.source==='consensus'?'selected':''}>多模型共识榜</option><option value="csv" ${c.signal.source==='csv'?'selected':''}>本地 CSV</option></select></div>
-      <div class="field"><label>分时数据源</label><select id="lv_data_provider"><option value="akshare" ${c.data.provider==='akshare'?'selected':''}>AKShare 东方财富</option><option value="synthetic" ${c.data.provider==='synthetic'?'selected':''}>合成行情（演示）</option></select></div>
+      <div class="field"><label>分时数据源</label><select id="lv_data_provider"><option value="akshare" ${c.data.provider==='akshare'?'selected':''}>AKShare 东方财富（不复权）</option><option value="synthetic" ${c.data.provider==='synthetic'?'selected':''}>合成行情（演示）</option></select></div>
     </div>
     <div class="grid g3">
       <div class="field"><label>最低共识票数</label><input type="number" id="lv_min_votes" value="${esc(c.signal.min_votes)}"></div>
@@ -751,6 +759,7 @@ function liveResultsView(st){
   const r=st.last_run;
   if(!r)return card('扫描结果',empty('尚未执行扫描；点击「单次扫描共识信号」或「合成行情演示」'));
   const rows=r.results||[];
+  if(!rows.length)return card('扫描结果',empty(r.message||'本次没有可展示的扫描明细'),`信号日 ${esc(r.signal_date||'—')}`);
   const body='<div class="tbl-wrap"><table><thead><tr><th>代码</th><th>名称</th><th class="num">票数</th><th class="num">价格</th><th>方向</th><th class="num">数量</th><th>状态</th><th>原因</th><th>买入共振周期</th><th>卖出共振周期</th></tr></thead><tbody>'+rows.map(x=>`<tr><td class="sym">${esc(x.symbol)}</td><td>${esc(x.name||'—')}</td><td class="num">${esc(x.votes??'—')}</td><td class="num">${fmt(x.price,3)}</td><td class="${x.side==='BUY'?'up':x.side==='SELL'?'down':''}">${esc(x.side||'—')}</td><td class="num">${esc(x.quantity||'—')}</td><td>${statusPill(x.status)}</td><td style="white-space:normal;max-width:240px">${esc(x.reason||'—')}</td><td style="white-space:normal">${(x.buy_periods||[]).map(p=>'<span class="chip-up" style="margin:2px">'+p+'分钟</span>').join('')||'—'}</td><td style="white-space:normal">${(x.sell_periods||[]).map(p=>'<span class="chip-down" style="margin:2px">'+p+'分钟</span>').join('')||'—'}</td></tr>`).join('')+'</tbody></table></div>';
   return card('扫描明细 · '+rows.length+' 只',body,`${r.demo?'合成演示 · 独立账本 · ':''}运行 ${esc(r.run_at||'')} · 信号日 ${esc(r.signal_date||'')} · 提交 ${esc(r.submitted)} / 拒绝 ${esc(r.rejected)}`,r.demo?'演示':'最近一次');
 }

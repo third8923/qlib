@@ -111,7 +111,7 @@ def create_app() -> Flask:
 
     @app.route("/api/signals/consensus")
     def api_signal_consensus():
-        return jsonify(d.consensus())
+        return jsonify(d.consensus(request.args.get("date")))
 
     @app.route("/api/signals/day")
     def api_signal_day():

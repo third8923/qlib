@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 
 from live_trading.config import DEFAULT_CONFIG, UI_OVERLAY, load_broker_profile, load_config, load_yaml
+from live_trading.datafeed import SyntheticFeed
 from live_trading.engine import LiveTradingEngine, load_ledger
 from live_trading.risk import Ledger
 from live_trading.signals import load_candidates
@@ -40,13 +41,10 @@ _LOOP_INFO: dict[str, Any] = {
     "last_summary": None,
 }
 
-DEMO_CANDIDATE: dict[str, Any] = {
-    "symbol": "600519", "code": "600519", "market": "SH",
-    "qlib_code": "sh600519", "name": "贵州茅台(演示)",
-    "votes": 6, "model_count": 7, "vote_ratio": 0.857,
-    "score": 0.9, "rank": 1, "close": "", "models": [],
-    "is_st": "0", "is_bse": "0",
-}
+#: The demo deliberately uses the top name from the current consensus board.
+#: A hardcoded ticker used to put 600519 (votes=6, price=14.65) in front of
+#: users even though it was not a consensus candidate at all.
+DEMO_CANDIDATE_SOURCE = "latest_consensus"
 
 
 # ---------------------------------------------------------------------------
@@ -298,23 +296,60 @@ def candidates() -> dict[str, Any]:
 
 
 def demo() -> dict[str, Any]:
-    """Synthetic end-to-end run on an isolated ledger; never touches real state."""
+    """Synthetic end-to-end run on an isolated ledger; never touches real state.
+
+    The candidate and its price anchor both come from the latest consensus
+    board.  Only the minute bars are synthetic, so the demo demonstrates the
+    resonance/risk/broker pipeline without inventing a stock or a price.
+    """
     cfg = copy.deepcopy(load_config())
+    payload = load_candidates(cfg)
+    candidates = payload.get("candidates", [])
+    if not candidates:
+        summary = {
+            "run_at": datetime.now().isoformat(timespec="seconds"),
+            "demo": True, "status": "skipped", "candidates": 0,
+            "signal_date": payload.get("date", ""), "results": [],
+            "message": "最新信号日没有满足共识阈值的候选，先在「共振配置」降低票数门槛或生成新信号。",
+        }
+        _write_json(OUT / "demo.json", summary)
+        return summary
+
+    candidate = candidates[0]
+    try:
+        base_price = float(str(candidate.get("close") or "").replace(",", ""))
+        if base_price <= 0:
+            raise ValueError("signal close missing")
+    except (TypeError, ValueError):
+        summary = {
+            "run_at": datetime.now().isoformat(timespec="seconds"),
+            "demo": True, "status": "skipped", "candidates": 0,
+            "signal_date": payload.get("date", ""), "results": [],
+            "message": f"{candidate.get('code')} 的共识信号缺少有效收盘价，无法演示。",
+        }
+        _write_json(OUT / "demo.json", summary)
+        return summary
+
+    seed = 86              # deterministic golden-cross demo
     cfg["data"]["provider"] = "synthetic"
-    cfg["data"]["seed"] = 86       # deterministic golden-cross demo
+    cfg["data"]["seed"] = seed
     cfg["broker"]["profile"] = "paper"
     risk = cfg.get("risk", {})
     ledger = Ledger(
         cash=float(risk.get("initial_cash", 1_000_000)),
         t_plus_1=bool(risk.get("t_plus_1", True)),
     )
-    engine = LiveTradingEngine(cfg, ledger=ledger)
-    scanned = engine.scan(DEMO_CANDIDATE)
+    engine = LiveTradingEngine(
+        cfg, ledger=ledger,
+        feed=SyntheticFeed(seed=seed, base_price=base_price),
+    )
+    scanned = engine.scan(candidate)
     decision = engine.decide(scanned, trade_date=datetime.now().strftime("%Y-%m-%d"))
     summary = {
         "run_at": datetime.now().isoformat(timespec="seconds"),
-        "demo": True,
-        "signal_date": "synthetic",
+        "demo": True, "status": "ok",
+        "demo_source": DEMO_CANDIDATE_SOURCE,
+        "signal_date": payload.get("date", ""),
         "candidates": 1,
         "submitted": 1 if decision["status"] == "submitted" else 0,
         "rejected": 1 if decision["status"] == "rejected" else 0,

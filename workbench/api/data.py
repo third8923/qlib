@@ -410,20 +410,43 @@ def _vote_stats(stocks: list[dict[str, Any]], model_ids: list[str],
     }
 
 
-def consensus() -> dict[str, Any]:
-    """Aggregate the model watchlists into a cross-model consensus board."""
+def consensus(date: str | None = None) -> dict[str, Any]:
+    """Aggregate the model watchlists into a cross-model consensus board.
+
+    Only watchlists from one signal date are folded together.  Mixing an old
+    run that stops at 12-04 with a fresh 12-10 run would inflate both the vote
+    count and the apparent freshness of the board, and made the live-trading
+    candidate pool silently depend on which models had been retrained last.
+    """
     model_files = _model_files()
     if not model_files:
-        return {"date": "", "models": [], "model_ids": [], "stocks": [], "stats": {}}
+        return {"date": "", "dates": [], "models": [], "model_ids": [],
+                "stocks": [], "stats": {}}
 
     sigs = [s for s in signals() if s["file"] in model_files]
-    stocks, model_ids, _ = _aggregate(sigs, model_files)
+    dates_seen = sorted({str(s.get("date", "")) for s in sigs}, reverse=True)
+    # A "consensus" needs more than one independent model.  A partial refresh
+    # can leave a single model on the newest day; using that day would show a
+    # one-vote board, empty live candidates and an article with no real
+    # consensus.  Pick the newest day with at least two model watchlists, and
+    # only fall back to the newest single-model day when nothing else exists.
+    by_date: dict[str, int] = {}
+    for signal in sigs:
+        day = str(signal.get("date", ""))
+        by_date[day] = by_date.get(day, 0) + 1
+    multi_dates = [d for d in dates_seen if by_date.get(d, 0) >= 2]
+    chosen = date if date in dates_seen else (multi_dates[0] if multi_dates
+                                              else (dates_seen[0] if dates_seen else ""))
+    selected = [s for s in sigs if str(s.get("date", "")) == chosen]
+    stocks, model_ids, _ = _aggregate(selected, model_files)
     return {
-        "date": max((str(s.get("date", "")) for s in sigs), default=""),
+        "date": chosen,
+        "dates": dates_seen,
+        "multi_model": len(model_ids) >= 2,
         "models": [{"id": mid, "label": _model_label(mid)} for mid in model_ids],
         "model_ids": model_ids,
         "stocks": stocks,
-        "stats": _vote_stats(stocks, model_ids, len(sigs)),
+        "stats": _vote_stats(stocks, model_ids, len(selected)),
     }
 
 

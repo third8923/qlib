@@ -126,6 +126,28 @@ def test_consensus_counts_only_real_models(signal_env):
     assert all(s["votes"] == 2 for s in cons["stocks"])
 
 
+def test_consensus_skips_a_single_model_partial_refresh(signal_env):
+    """A lone model on a newer day must not create a fake one-vote consensus."""
+    sig_dir, index = signal_env
+    (sig_dir / "lgbm_alpha158_2026-12-10.csv").write_text(
+        "\ufeffrank,date,instrument,code,name,score,$close,$change\n"
+        "1,2026-12-10,SH600703,600703,新标的,0.9,7.88,0.02\n",
+        encoding="utf-8",
+    )
+    with index.open("a", encoding="utf-8", newline="") as fp:
+        csv.writer(fp).writerow(["2026-12-10T10:00:00", "lgbm_alpha158", "run10",
+                                 "", "2026-12-10", "30", "800",
+                                 "lgbm_alpha158_2026-12-10.csv", "0.9", "1"])
+    cons = d.consensus()
+    assert cons["date"] == "2026-12-04"
+    assert cons["model_ids"] == ["lgbm_alpha158", "xgb_alpha158"]
+    assert "2026-12-10" in cons["dates"]
+    # An explicit date is still available for inspection.
+    forced = d.consensus("2026-12-10")
+    assert forced["model_ids"] == ["lgbm_alpha158"]
+    assert forced["multi_model"] is False
+
+
 def test_duplicate_index_rows_use_the_newest_timestamp(signal_env):
     sig_dir, index = signal_env
     # Simulate a retrain: the same file re-indexed later under the same model.

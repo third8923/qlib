@@ -24,9 +24,10 @@ call "%~dp0packaging\python_env.bat"
 if errorlevel 1 goto :NO_PY
 
 echo 使用 Python: %PY%
-"%PY%" -c "import flask, ruamel.yaml, pandas, numpy, qlib" >nul 2>&1
-if errorlevel 1 goto :DEPS_FAIL
+"%PY%" -c "import flask, ruamel.yaml, pandas, numpy, qlib, dill, redis_lock, pymongo, cvxpy, pyarrow, akshare" >nul 2>&1
+if errorlevel 1 goto :INSTALL_DEPS
 
+:READY
 echo 正在启动服务，请稍候...
 echo 启动后浏览器会自动打开 http://127.0.0.1:8765
 echo 关闭此窗口即停止服务。
@@ -42,8 +43,16 @@ echo 安装 Python 3.13 后加入 PATH，或确认 WorkBuddy 内置 Python 路�
 pause
 exit /b 1
 
+:INSTALL_DEPS
+echo [提示] 缺少运行依赖，正在按 packaging\requirements-workbench.txt 自动安装...
+"%PY%" -m pip install -r "%~dp0packaging\requirements-workbench.txt"
+if errorlevel 1 goto :DEPS_FAIL
+"%PY%" -c "import flask, ruamel.yaml, pandas, numpy, qlib, dill, redis_lock, pymongo, cvxpy, pyarrow, akshare" >nul 2>&1
+if errorlevel 1 goto :DEPS_FAIL
+goto :READY
+
 :DEPS_FAIL
-echo [错误] 缺少运行依赖。请先执行：
+echo [错误] 运行依赖安装失败。请检查网络 / pip 源后重试：
 echo   "%PY%" -m pip install -r "%~dp0packaging\requirements-workbench.txt"
 echo   并确认已在本目录执行过： pip install -e .
 pause

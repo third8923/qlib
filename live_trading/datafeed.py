@@ -119,24 +119,33 @@ class AkShareFeed(BaseFeed):
 
 
 class SyntheticFeed(BaseFeed):
-    """Deterministic feed for tests and dry-run demonstrations."""
+    """Deterministic feed for tests and dry-run demonstrations.
 
-    def __init__(self, seed: int = 7) -> None:
+    ``base_price`` anchors the generated path to a real signal close so a demo
+    never quotes an implausible price (e.g. 14.65 for a 1500-yuan stock).  The
+    shape of the series is unchanged: a drift down followed by a final bounce
+    that reliably triggers multi-period golden crosses.
+    """
+
+    def __init__(self, seed: int = 7, base_price: float | None = None) -> None:
         self.seed = seed
+        self.base_price = float(base_price) if base_price and base_price > 0 else 20.0
 
     def fetch(self, symbol: str, period: int, bars: int = 160) -> pd.DataFrame:
         rng = np.random.default_rng(self.seed)
         n = max(bars, 80)
-        # Downtrend plus noise, then a final-bar bounce: this reliably produces
-        # simultaneous MACD/KDJ/RSI golden crosses for the demo and tests.
-        trend = np.linspace(0, -4.0, n)
-        close = 20.0 + trend + np.cumsum(rng.normal(0, 0.25, n))
-        # Keep the bounce inside A-share daily price limits.
-        close[-1] = close[-2] * (1.0 + float(rng.uniform(0.002, 0.08)))
-        close = np.maximum(close, 1.0)
+        # Build the original 20-yuan template, then rebase the whole path so its
+        # last bar equals the real signal close.  Indicator crosses are scale
+        # invariant, so the demo keeps its deterministic golden cross while the
+        # quoted price always matches the stock on the consensus board.
+        shape = 20.0 + np.linspace(0, -4.0, n) + np.cumsum(rng.normal(0, 0.25, n))
+        shape[-1] = shape[-2] * (1.0 + float(rng.uniform(0.002, 0.08)))
+        shape = np.maximum(shape, 1.0)
+        close = shape / shape[-1] * self.base_price
         open_ = np.r_[close[0], close[:-1]]
-        high = np.maximum(open_, close) + np.abs(rng.normal(0, 0.05, n))
-        low = np.minimum(open_, close) - np.abs(rng.normal(0, 0.05, n))
+        spread = 0.05 * (self.base_price / 20.0)
+        high = np.maximum(open_, close) + np.abs(rng.normal(0, spread, n))
+        low = np.minimum(open_, close) - np.abs(rng.normal(0, spread, n))
         volume = rng.integers(500, 5000, n)
         times = pd.date_range(end=pd.Timestamp("2026-12-09 15:00"),
                               periods=n, freq=f"{int(period)}min")
@@ -146,7 +155,7 @@ class SyntheticFeed(BaseFeed):
         }))
 
 
-def get_feed(cfg: dict[str, Any]) -> BaseFeed:
+def get_feed(cfg: dict[str, Any], *, base_price: float | None = None) -> BaseFeed:
     provider = cfg["data"].get("provider", "akshare").lower()
     if provider == "akshare":
         return AkShareFeed(
@@ -155,5 +164,5 @@ def get_feed(cfg: dict[str, Any]) -> BaseFeed:
             retries=int(cfg["data"].get("max_retries", 2)),
         )
     if provider == "synthetic":
-        return SyntheticFeed(int(cfg["data"].get("seed", 7)))
+        return SyntheticFeed(int(cfg["data"].get("seed", 7)), base_price=base_price)
     raise ValueError(f"unknown data provider: {provider}")

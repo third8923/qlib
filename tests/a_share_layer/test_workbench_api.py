@@ -293,6 +293,10 @@ def test_pack_download_blocks_path_traversal(app_client):
      ["-m", "a_share.auto_retrain", "--run", "--notify"]),
     ({"kind": "predict", "params": {"topk": 10}},
      ["-m", "a_share.predict_latest", "--topk", "10"]),
+    ({"kind": "refresh_signals", "params": {"topk": 30}},
+     ["-m", "a_share.refresh_signals", "--topk", "30"]),
+    ({"kind": "refresh_signals", "params": {"end": "2026-12-09", "topk": 30}},
+     ["-m", "a_share.refresh_signals", "--end", "2026-12-09", "--topk", "30"]),
     ({"kind": "tune", "params": {"variants": "a,b"}},
      ["-m", "a_share.tune", "--variants", "a,b", "--run"]),
 ])

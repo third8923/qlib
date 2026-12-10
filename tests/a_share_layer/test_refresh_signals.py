@@ -216,3 +216,66 @@ def test_train_one_passes_overrides_to_the_runner(monkeypatch):
     rs._train_one("mgt_dee", "2026-12-04", 10)
     assert captured["overrides"] == rs.NEURAL_REFRESH_OVERRIDES["mgt_dee"]
     assert captured["overrides"]["n_epochs"] == 12
+
+
+# ---------------------------------------------------------------------------
+# signal date resolution
+# ---------------------------------------------------------------------------
+class _FixedDatetime:
+    @staticmethod
+    def now():
+        class _Value:
+            @staticmethod
+            def strftime(fmt: str) -> str:
+                return "2026-12-10"
+        return _Value()
+
+
+def _patch_calendar(monkeypatch, days: list[str], marker: str) -> None:
+    monkeypatch.setattr(rs.dates, "read_calendar", lambda *a, **k: days)
+    monkeypatch.setattr(rs.dates, "latest_trade_date", lambda *a, **k: marker)
+    monkeypatch.setattr(rs, "datetime", _FixedDatetime)
+
+
+def test_latest_trade_date_prefers_marker_when_calendar_has_the_bar(monkeypatch):
+    _patch_calendar(monkeypatch,
+                    ["2026-12-08", "2026-12-09", "2026-12-10"],
+                    "2026-12-10")
+    assert rs.latest_trade_date() == "2026-12-10"
+
+
+def test_latest_trade_date_caps_stale_marker_at_calendar_end(monkeypatch):
+    _patch_calendar(monkeypatch, ["2026-12-08", "2026-12-09"], "2026-12-10")
+    assert rs.latest_trade_date() == "2026-12-09"
+
+
+def test_latest_trade_date_ignores_future_marker(monkeypatch):
+    _patch_calendar(monkeypatch,
+                    ["2026-12-09", "2026-12-10", "2026-12-11"],
+                    "2026-12-11")
+    assert rs.latest_trade_date() == "2026-12-10"
+
+
+def test_resolve_signal_end_defaults_to_latest_data_date(monkeypatch):
+    _patch_calendar(monkeypatch,
+                    ["2026-12-08", "2026-12-09", "2026-12-10"],
+                    "2026-12-10")
+    end, note = rs.resolve_signal_end("")
+    assert end == "2026-12-10"
+    assert "默认" in note
+
+
+def test_resolve_signal_end_caps_requested_future_date(monkeypatch):
+    _patch_calendar(monkeypatch,
+                    ["2026-12-08", "2026-12-09", "2026-12-10"],
+                    "2026-12-10")
+    end, note = rs.resolve_signal_end("2026-12-11")
+    assert end == "2026-12-10"
+    assert "尚无行情" in note
+
+
+def test_resolve_signal_end_keeps_an_available_requested_date(monkeypatch):
+    _patch_calendar(monkeypatch,
+                    ["2026-12-08", "2026-12-09", "2026-12-10"],
+                    "2026-12-10")
+    assert rs.resolve_signal_end("2026-12-09") == ("2026-12-09", "")

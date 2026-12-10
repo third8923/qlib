@@ -13,7 +13,7 @@ data:
   cache_dir: live_trading/.cache
   periods: [1, 5, 15, 30, 60]
   history_bars: 160
-  adjust: qfq
+  adjust: ""                 # 交易价必须用不复权行情，避免与信号价 / 涨跌停判定错位
   request_timeout: 15
   max_retries: 2
 

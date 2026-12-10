@@ -20,6 +20,7 @@ shared CSV index files).
 
 Usage:
     python -m a_share.refresh_signals --dry-run
+    python -m a_share.refresh_signals                 # latest data date by default
     python -m a_share.refresh_signals --end 2026-12-04 --topk 30
     python -m a_share.refresh_signals --models lgbm_alpha158,linear_alpha158
     python -m a_share.refresh_signals --jobs 4          # 4 models at once
@@ -32,6 +33,7 @@ import concurrent.futures
 import json
 import sys
 import time
+from datetime import datetime
 from typing import Any
 
 from a_share._core import dates, experiments, paths
@@ -104,8 +106,40 @@ def effective_jobs(models: list[str], requested: int) -> tuple[int, str | None]:
 
 
 def latest_trade_date(provider_uri: str | None = None) -> str:
-    """Prefer the incremental-state date, fall back to the qlib calendar."""
-    return dates.latest_trade_date(provider_uri)
+    """Newest trade date with a real bar, capped at today.
+
+    ``data_state.json`` can carry a date written by an early-morning snapshot,
+    and the local calendar can lag behind the installed features.  A signal
+    refresh must never train past either of them, so the incremental marker and
+    the calendar are reconciled here instead of trusting the marker blindly.
+    """
+    today = datetime.now().strftime("%Y-%m-%d")
+    try:
+        calendar_days = [d for d in dates.read_calendar(provider_uri) if d <= today]
+    except (FileNotFoundError, RuntimeError):
+        calendar_days = []
+    calendar_end = max(calendar_days) if calendar_days else ""
+    marker = dates.latest_trade_date(provider_uri)
+    if marker and marker <= today and (not calendar_end or marker <= calendar_end):
+        return marker
+    return calendar_end or (marker if marker and marker <= today else "")
+
+
+def resolve_signal_end(requested: str, provider_uri: str | None = None) -> tuple[str, str]:
+    """Resolve the model test end, applying the same cap as incremental updates.
+
+    An explicitly requested date is still honoured when it has data; a future
+    or unloaded date is clamped to the newest available trade date so the
+    resulting signals are always labelled with a day the dataset actually has.
+    """
+    available = latest_trade_date(provider_uri)
+    if not available:
+        return "", "无法确定最新交易日（数据集未安装或日历为空）"
+    if not requested:
+        return available, f"未指定日期，默认使用最新数据日 {available}"
+    if requested <= available:
+        return requested, ""
+    return available, f"{requested} 尚无行情数据，已按最新数据日 {available} 生成"
 
 
 def _train_one(model_id: str, end: str, topk: int) -> dict[str, Any]:
@@ -229,9 +263,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    end = args.end or latest_trade_date()
+    end, end_note = resolve_signal_end(args.end)
     if not end:
-        sys.exit("无法确定最新交易日，请显式传 --end YYYY-MM-DD")
+        sys.exit(end_note or "无法确定最新交易日，请先更新数据")
     models = [x.strip() for x in args.models.split(",") if x.strip()] or list(MODEL_SPECS)
     unknown = [m for m in models if m not in MODEL_SPECS]
     if unknown:
@@ -240,6 +274,8 @@ def main() -> None:
     jobs, jobs_note = effective_jobs(models, args.jobs)
     print(f"[refresh_signals] test_end={end} topk={args.topk} models={len(models)} "
           f"jobs={jobs}", flush=True)
+    if end_note:
+        print(f"[refresh_signals] {end_note}", flush=True)
     if jobs_note:
         print(f"[refresh] {jobs_note}", flush=True)
     if args.dry_run:
@@ -251,15 +287,22 @@ def main() -> None:
 
     started = time.time()
     results = refresh_parallel(models, end, args.topk, jobs=jobs)
+    ok = sum(1 for r in results if "error" not in r)
+    failed = len(results) - ok
     print(json.dumps({
         "end": end,
         "topk": args.topk,
         "jobs": jobs,
         "elapsed_sec": round(time.time() - started, 1),
-        "ok": sum(1 for r in results if "error" not in r),
-        "failed": sum(1 for r in results if "error" in r),
+        "ok": ok,
+        "failed": failed,
         "results": results,
     }, ensure_ascii=False, indent=2), flush=True)
+    # A process exit code of 0 used to mark a batch with 7/7 failures as "ok"
+    # in the workbench task centre.  Keep partial success distinguishable from
+    # a clean run so the UI cannot silently keep showing the old signal date.
+    if failed:
+        sys.exit(2 if ok else 1)
 
 
 if __name__ == "__main__":

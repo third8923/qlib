@@ -15,6 +15,17 @@ onnxruntime
 scipy
 scikit-learn
 mlflow<3.13
+filelock>=3.16.0,<3.30
+redis
+dill
+python-redis-lock
+pymongo
+cvxpy
+pyarrow
+pydantic-settings
+setuptools-scm
+matplotlib
+joblib
 gym
 fire
 loguru
