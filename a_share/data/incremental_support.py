@@ -65,13 +65,20 @@ def resolve_end(
 ) -> tuple[str, str]:
     """Pick the trading day an incremental run should target.
 
+    The snapshot quote is hard evidence that the market has traded through a
+    date, so it acts as an upper bound on the request.  This matters before the
+    open: a scheduler still passes ``--end`` = today, but the newest bar
+    available is yesterday.  Without the cap a stale local calendar (e.g.
+    ending 12-04) would silently win and days 12-05..12-09 would be missed.
+
     Resolution order:
 
-    1. an explicit ``--end`` whose date is present in the calendar (or is the
-       snapshot day) is honoured as-is;
-    2. otherwise the newest calendar day that is not past the requested date;
-    3. otherwise the snapshot's own date (it proves the market has traded);
-    4. otherwise the calendar's last day.
+    1. cap an explicit ``--end`` at ``snapshot_day`` when the request is newer
+       than the market data (typical pre-open run);
+    2. a snapshot day not present in the (possibly stale) calendar wins, since
+       it proves a bar exists;
+    3. an explicit date present in the calendar is honoured as-is;
+    4. otherwise the newest calendar day not past the effective date.
 
     Returns ``(end, note)`` where ``note`` explains any adjustment so the CLI
     can print why a requested date was changed.
@@ -82,34 +89,50 @@ def resolve_end(
     if not days:
         raise ValueError("empty trading calendar")
 
-    if requested:
-        if requested in days:
-            return requested, ""
-        if snapshot_day and requested == snapshot_day:
-            return requested, ""
-        usable = [d for d in days if d <= requested]
+    # A future snapshot stamp is not trustworthy; ignore it.
+    market_day = snapshot_day if snapshot_day and snapshot_day <= today else None
+
+    effective = requested
+    prefix = ""
+    if requested and market_day and requested > market_day:
+        effective = market_day
+        prefix = f"{requested} 尚无行情（市场停在 {market_day}）；"
+
+    if effective:
+        # The snapshot proves a bar exists even when the calendar is stale.
+        if market_day and effective == market_day:
+            note = ""
+            if market_day > days[-1] and requested != market_day:
+                # Only explain the stale calendar when the request was capped;
+                # an exact user request needs no justification.
+                note = (f"交易日历停在 {days[-1]}，行情已到 {market_day}；"
+                        f"目标设为 {market_day}")
+            return effective, prefix + note
+        if effective in days:
+            return effective, prefix
+        usable = [d for d in days if d <= effective]
         if usable:
             chosen = usable[-1]
-            weekday = _weekday(requested)
+            weekday = _weekday(effective)
             if weekday in ("周六", "周日"):
-                note = f"{requested} 是{weekday}（非交易日），已对齐到 {chosen}"
+                note = f"{effective} 是{weekday}（非交易日），已对齐到 {chosen}"
             else:
-                note = f"{requested} 不在交易日历中，已对齐到 {chosen}"
-            return chosen, note
-        # Requested date predates the whole calendar: nothing to fetch.
+                note = f"{effective} 不在交易日历中，已对齐到 {chosen}"
+            return chosen, prefix + note
+        # Effective date predates the whole calendar: nothing to fetch.
         raise ValueError(
             f"--end {requested} 早于交易日历起点 {days[0]}，无数据可更新"
         )
 
-    if snapshot_day and snapshot_day in days:
-        return snapshot_day, ""
-    if snapshot_day and snapshot_day > days[-1]:
+    if market_day and market_day > days[-1]:
         # The market has traded beyond our calendar: the calendar itself is
         # stale, so the snapshot date is the honest target.
-        return snapshot_day, (
-            f"交易日历停在 {days[-1]}，但行情已到 {snapshot_day}；"
-            f"目标设为 {snapshot_day}（建议随后做一次全量校准刷新日历）"
+        return market_day, (
+            f"交易日历停在 {days[-1]}，但行情已到 {market_day}；"
+            f"目标设为 {market_day}（建议随后做一次全量校准刷新日历）"
         )
+    if market_day and market_day in days:
+        return market_day, ""
     return days[-1], ""
 
 

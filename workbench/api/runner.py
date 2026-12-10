@@ -180,8 +180,13 @@ def _incremental_command(params: dict[str, Any]) -> list[str]:
         "-m", "a_share.data.update_incremental",
         "--source", str(params.get("source", "snapshot")),
         "--workers", str(params.get("workers", 3)),
-        "--end", str(params.get("end") or datetime.now().strftime("%Y-%m-%d")),
     ]
+    # Do not inject "today" by default.  Before the close the newest bar is
+    # yesterday, and the updater resolves that from the live quote snapshot.
+    # Passing today used to force a stale local calendar to win (12-04 while
+    # the market had already traded through 12-09).
+    if params.get("end"):
+        cmd += ["--end", str(params["end"])]
     for key, flag in (("universe", "--universe"), ("symbols", "--symbols"), ("limit", "--limit")):
         cmd += _flag(params.get(key), flag)
     for key in ("live_symbols", "no_apply"):

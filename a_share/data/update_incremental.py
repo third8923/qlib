@@ -106,6 +106,51 @@ def _read_calendar(qlib_dir: str | Path) -> np.ndarray:
     return _CALENDAR_CACHE[key]
 
 
+def extend_calendar(
+    qlib_dir: str | Path,
+    through_date: str,
+    *,
+    backup: bool = True,
+) -> list[str]:
+    """Append confirmed trading days to ``calendars/day.txt`` (tail only).
+
+    qlib maps each bin value to a calendar index.  Inserting a date in the
+    middle would shift every later instrument and corrupt the dataset, so this
+    helper only appends dates strictly newer than the current tail, and only
+    when the authoritative online calendar confirms them.  A backup is written
+    before the append.  Call this *before* ``apply_update`` so the dumper sees
+    the new dates.  Returns the appended dates.
+    """
+    path = Path(qlib_dir).expanduser() / "calendars" / "day.txt"
+    if not path.exists():
+        return []
+    local = [str(x).strip() for x in
+             path.read_text(encoding="utf-8").splitlines() if str(x).strip()]
+    if not local or through_date <= local[-1]:
+        return []
+    try:
+        from a_share.data.calendar import get_calendar
+
+        authoritative = sorted(d.strftime("%Y-%m-%d") for d in get_calendar())
+    except Exception as exc:  # noqa: BLE001 - network/source failures are non-fatal
+        print(f"[calendar] authoritative source unavailable ({type(exc).__name__}); "
+              f"keeping local calendar at {local[-1]}", flush=True)
+        return []
+    new_days = [d for d in authoritative if local[-1] < d <= through_date]
+    if not new_days:
+        return []
+    if backup:
+        shutil.copy2(
+            path,
+            path.with_name(path.name + ".bak-" + datetime.now().strftime("%Y%m%d-%H%M%S")),
+        )
+    with path.open("a", encoding="utf-8") as handle:
+        for day in new_days:
+            handle.write(day + "\n")
+    _CALENDAR_CACHE.pop(str(path), None)
+    return new_days
+
+
 def _bin_series(path: Path, calendar: np.ndarray) -> pd.Series:
     values = np.fromfile(path, dtype="<f4")
     if values.size < 2:
@@ -757,16 +802,34 @@ def main() -> None:
     if args.limit:
         symbols = symbols[: args.limit]
 
-    # -- 2. align the target date to a real trading day ------------------------
+    # -- 2. refresh the local calendar, then align the target date -------------
+    # qlib's bin layout is calendar-index based, so the calendar must already
+    # contain the new dates before apply_update() writes the CSVs into bins.
+    snapshot_day = None
+    if not args.no_align:
+        snapshot_day = _snapshot_market_day(symbols)
+        now = datetime.now()
+        # Before the close "today" has no complete bar; fall back to yesterday
+        # only when the snapshot probe could not tell us the market's own day.
+        safe_day = (now.strftime("%Y-%m-%d") if now.hour >= 15
+                    else (now - timedelta(days=1)).strftime("%Y-%m-%d"))
+        try:
+            added = extend_calendar(args.qlib_dir, snapshot_day or safe_day)
+            if added:
+                print(f"[calendar] appended {len(added)} trading days: "
+                      f"{added[0]} .. {added[-1]}", flush=True)
+        except Exception as exc:  # noqa: BLE001 - best effort, never block the update
+            print(f"[calendar] extend failed (non-fatal): {exc}", flush=True)
+
     end = args.end
     end_note = ""
     if not args.no_align:
-        from a_share.data.update_incremental import _read_calendar
-
         calendar_days = [str(x) for x in _read_calendar(args.qlib_dir)]
-        snapshot_day = _snapshot_market_day(symbols)
         try:
-            end, end_note = resolve_end(args.end, calendar_days, snapshot_day=snapshot_day)
+            end, end_note = resolve_end(
+                args.end, calendar_days, snapshot_day=snapshot_day,
+                today=datetime.now().strftime("%Y-%m-%d"),
+            )
         except ValueError as exc:
             sys.exit(f"[error] {exc}")
     elif not end:

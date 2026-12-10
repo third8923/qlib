@@ -87,6 +87,75 @@ def test_snapshot_day_matching_the_request_is_accepted():
     assert note == ""
 
 
+def test_preopen_today_request_is_capped_at_yesterday_snapshot():
+    # Regression: a pre-open scheduler passes --end=2026-12-10 while the
+    # newest bar is 2026-12-09.  The stale local calendar ends at 12-04;
+    # resolving to 12-04 silently skipped three trading days.
+    end, note = sup.resolve_end(
+        "2026-12-10", CAL, snapshot_day="2026-12-09", today="2026-12-10")
+    assert end == "2026-12-09"
+    assert "尚无行情" in note and "日历停在" in note
+
+
+def test_explicit_past_date_is_not_pulled_forward_by_newer_snapshot():
+    # Asking for 12-05 (Saturday) must stay behind the snapshot at 12-09.
+    end, note = sup.resolve_end(
+        "2026-12-05", CAL, snapshot_day="2026-12-09", today="2026-12-10")
+    assert end == "2026-12-04"
+    assert "周六" in note
+
+
+def test_future_snapshot_stamp_is_ignored():
+    end, note = sup.resolve_end(
+        "2026-12-10", CAL, snapshot_day="2026-12-31", today="2026-12-10")
+    assert end == "2026-12-04"
+    assert "不在交易日历" in note
+
+
+def test_extend_calendar_appends_only_confirmed_tail_days(tmp_path, monkeypatch):
+    import pandas as pd
+
+    import a_share.data.calendar as cal_mod
+    from a_share.data import update_incremental as upd
+
+    cal_dir = tmp_path / "calendars"
+    cal_dir.mkdir()
+    day_file = cal_dir / "day.txt"
+    day_file.write_text("2026-12-03\n2026-12-04\n", encoding="utf-8")
+
+    # The authoritative feed includes a future day (12-10) that must not be
+    # appended because the caller asked only through 12-09.
+    authoritative = ["2026-12-03", "2026-12-04", "2026-12-07",
+                     "2026-12-08", "2026-12-09", "2026-12-10"]
+    monkeypatch.setattr(
+        cal_mod, "get_calendar", lambda: [pd.Timestamp(x) for x in authoritative])
+
+    added = upd.extend_calendar(tmp_path, "2026-12-09")
+    assert added == ["2026-12-07", "2026-12-08", "2026-12-09"]
+    assert day_file.read_text(encoding="utf-8").splitlines() == [
+        "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"]
+    assert len(list(cal_dir.glob("day.txt.bak-*"))) == 1
+    # Idempotent: a second call must not duplicate dates.
+    assert upd.extend_calendar(tmp_path, "2026-12-09") == []
+
+
+def test_extend_calendar_keeps_file_intact_when_source_fails(tmp_path, monkeypatch):
+    import a_share.data.calendar as cal_mod
+    from a_share.data import update_incremental as upd
+
+    cal_dir = tmp_path / "calendars"
+    cal_dir.mkdir()
+    day_file = cal_dir / "day.txt"
+    day_file.write_text("2026-12-04\n", encoding="utf-8")
+
+    def boom():
+        raise RuntimeError("calendar source down")
+
+    monkeypatch.setattr(cal_mod, "get_calendar", boom)
+    assert upd.extend_calendar(tmp_path, "2026-12-09") == []
+    assert day_file.read_text(encoding="utf-8") == "2026-12-04\n"
+
+
 # ---------------------------------------------------------------------------
 # board filtering
 # ---------------------------------------------------------------------------
