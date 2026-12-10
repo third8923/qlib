@@ -217,6 +217,13 @@ def _refresh_signals_command(params: dict[str, Any]) -> list[str]:
     return cmd
 
 
+def _generate_signals_command(params: dict[str, Any]) -> list[str]:
+    """Fast path: rebuild watchlists from existing runs, no retraining."""
+    cmd = ["-m", "a_share.model_signals", "generate", "--all"]
+    cmd += ["--topk", str(params.get("topk", 30))]
+    return cmd
+
+
 def _tune_command(params: dict[str, Any]) -> list[str]:
     return ["-m", "a_share.tune", "--variants", str(params.get("variants", "")), "--run"]
 
@@ -238,6 +245,7 @@ _COMMAND_BUILDERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "incremental_update": _incremental_command,
     "full_calibrate": _full_calibrate_command,
     "refresh_signals": _refresh_signals_command,
+    "generate_signals": _generate_signals_command,
     "tune": _tune_command,
     "live_scan": _live_scan_command,
 }

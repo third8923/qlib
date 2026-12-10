@@ -134,8 +134,8 @@ async function vOverview(){
   h+=card('快捷操作',`<div class="grid g4">
     ${quick('运行基准回测','benchmark_latest.yaml','benchmark',{})}
     ${quick('季度重训','2026Q4 实盘折','walkforward',{quarter:'2026Q4'})}
-    ${quick('检查重训条件','触发判定','auto_retrain',{mode:'check'})}
-    ${quick('导出最新信号','Top 50','predict',{topk:50})}
+    ${quick('生成最新信号','复用现有模型 · 不重训','generate_signals',{topk:30})}
+    <div class="card" style="cursor:pointer;min-height:88px" onclick="go('retrain')"><div style="font-size:13px;font-weight:650">重训调度</div><div style="font-size:11px;color:var(--txt3);margin-top:5px;font-family:var(--mono)">策略比对 · 空闲自动重训</div><div style="margin-top:10px;color:var(--accent);font-size:11px">打开面板 →</div></div>
   </div>`);
   $('#content').innerHTML=h;
 }
@@ -206,9 +206,27 @@ function vTuning(){
   return _vTuning();
 }
 async function _vTuning(){
-  const [rows,lab,wf]=await Promise.all([api('/api/tuning'),api('/api/models'),api('/api/walkforward')]);
-  let h=head('调训对比','可复现消融实验 · 参数与预处理的影响 · 模型横向基线');
+  const [rows,lab,wf,rp]=await Promise.all([
+    api('/api/tuning'),api('/api/models'),api('/api/walkforward'),
+    api('/api/retrain/plan').catch(()=>null),
+  ]);
+  let h=head('调训对比','可复现消融实验 · 参数与预处理的影响 · 模型横向基线',
+    `<button class="btn" onclick="go('retrain')">重训调度 →</button>`);
   if(!rows.length&&!(lab.runs||[]).length){$('#content').innerHTML=h+card('实验结果',empty('暂无调训结果'));return;}
+  // strategy-aware comparison: join each model's tuning IC with its active
+  // retrain scheme and freshness decision, so a stale/poor model is obvious.
+  if(rp&&(rp.models||[]).length){
+    const byId={};(rp.models||[]).forEach(m=>byId[m.model_id]=m);
+    const schemes=rp.schemes||{};
+    const sRows=Object.keys(byId).sort().map(mid=>{
+      const m=byId[mid], ic=m.latest_ic, need=m.needs_retrain;
+      const tuned=(rows||[]).filter(r=>r.model_id===mid).sort((a,b)=>(+b.IC||0)-(+a.IC||0))[0];
+      return `<tr><td>${modelBadge(mid)}</td><td>${esc((schemes[m.scheme]||{}).label||m.scheme||'—')}</td><td class="num">${fmt(tuned?.IC)}</td><td class="num">${fmt(ic,4)}</td><td class="num ${m.signal_lag_days>0?'down':''}">${esc(m.signal_lag_days)}</td><td><span class="pill ${need?'run':'ok'}">${need?'需重训':'最新'}</span></td></tr>`;
+    }).join('');
+    h+='<div style="margin-bottom:14px">'+card('策略与重训状态（按最新比对）',
+      `<div class="tbl-wrap"><table><thead><tr><th>模型</th><th>当前方案</th><th class="num">调训最优IC</th><th class="num">最新IC</th><th class="num">信号落后(日)</th><th>状态</th></tr></thead><tbody>${sRows}</tbody></table></div>`,
+      `大盘 ${esc(regLabel(rp.market?.regime))} · 推荐 ${esc((schemes[rp.recommended_scheme]||{}).label||'—')} · 需重训 ${esc(rp.due_count||0)} 个 · IC 下降或信号过期的模型优先重训`,'联动策略')+'</div>';
+  }
   const ids=[...new Set([...(lab.models||[]).map(m=>m.id),...rows.map(r=>r.model_id)].filter(Boolean))];
   const sel=CACHE.tuneModel&&ids.includes(CACHE.tuneModel)?CACHE.tuneModel:'';
   const view=sel?rows.filter(r=>r.model_id===sel):rows;
@@ -246,7 +264,8 @@ function setTuneModel(id){CACHE.tuneModel=id;vTuning();}
 function vWalkforward(){return _vWalkforward();}
 async function _vWalkforward(){
   const [rows,lab,tune]=await Promise.all([api('/api/walkforward'),api('/api/models'),api('/api/tuning')]);
-  let h=head('滚动验证','逐折样本外表现 · 稳定性评估 · 同折跨模型对比');
+  let h=head('滚动验证','逐折样本外表现 · 稳定性评估 · 同折跨模型对比',
+    `<button class="btn" onclick="go('retrain')">重训调度 →</button>`);
   if(!rows.length){$('#content').innerHTML=h+card('滚动结果',empty('暂无滚动验证结果'));return;}
   const ids=[...new Set([...(lab.models||[]).map(m=>m.id),...rows.map(r=>r.model_id)].filter(Boolean))];
   const sel=CACHE.wfModel&&ids.includes(CACHE.wfModel)?CACHE.wfModel:'';
@@ -363,9 +382,11 @@ async function renderDayBoard(sigs){
       <div style="font-size:11px;color:var(--txt3);margin-top:5px">${lag?`信号日落后数据日；模型预测止于该日，需重训后才会出现更新信号。`:'信号日与数据集同步。'}</div>
     </div>
     <div class="field" style="max-width:280px;margin:0"><label>信号日期</label><select onchange="setSigDate(this.value)">${day.dates.map(d=>`<option value="${esc(d)}" ${d===date?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
-    <div class="field" style="max-width:220px;margin:0"><label>重训截止日（留空=最新数据日）</label><input id="sigRefreshEnd" placeholder="${esc(day.data_date||'最新数据日')}" value=""></div>
-    <button class="btn primary" onclick="confirmRefreshSignals()">重训并生成最新信号</button>
-  </div></div>`;
+    <div style="display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap">
+      <button class="btn primary" onclick="launch('generate_signals',{topk:30})" title="用现有模型产物快速重建所有信号，不重训（秒级）">生成最新信号</button>
+      <button class="btn" onclick="go('retrain')" title="按重训策略比对各模型，将需重训者排队到空闲调度器">重训策略与调度</button>
+    </div>
+  </div><div style="font-size:11px;color:var(--txt3);margin-top:8px">生成信号只重算出票（快）；重训由「重训策略与调度」按策略比对后排队，在任务中心空闲时自动完成，互不阻塞。</div></div>`;
   h+='<div class="grid g4">'+[
     ['全部标的',String(st.stock_count||0),C.accent],['参与模型',String(st.model_count||0),C.cyan],
     ['满票标的',String(st.perfect_count||0),C.gold],['平均票数',fmt(st.avg_votes,2),C.up],
@@ -393,14 +414,6 @@ async function renderDayBoard(sigs){
   h+='<div style="margin-top:14px">'+card(`全部信号 · ${visible.length} 只 / 共 ${all.length} 只`,`<div class="tbl-wrap" style="max-height:none"><table><thead><tr>${headRow}</tr></thead><tbody>${bodyRows}</tbody></table></div>`,'该信号日全部模型榜单并集 · 勾选后可批量导出 / 生成文章','红涨绿跌')+'</div>';
   $('#content').innerHTML=h;
 }
-function confirmRefreshSignals(){
-  const el=document.getElementById('sigRefreshEnd');
-  const date=(el&&el.value||'').trim();
-  const target=date||'最新数据日';
-  if(confirm(`将按 ${target} 重新训练全部 7 个模型并生成新信号？训练耗时较长（GPU 模型数分钟到数十分钟），旧信号文件保留；留空时自动使用数据集最新交易日。`))
-    launch('refresh_signals',date?{end:date,topk:30}:{topk:30});
-}
-
 function renderSignalDetail(sigs){
   const s=sigs[0];
   const sel=sigs.find(x=>x.file===CACHE.sig)||s;
@@ -422,9 +435,11 @@ function renderSignalDetail(sigs){
   $('#content').innerHTML=h;
 }
 
+function setConsensusDate(v){CACHE.consDate=v;SIG_READY=false;SIG_SEL.clear();vSignals();}
 async function renderConsensusBoard(){
-  const c=await api('/api/signals/consensus');
+  const c=await api('/api/signals/consensus'+(CACHE.consDate?'?date='+encodeURIComponent(CACHE.consDate):''));
   const st=c.stats||{},models=c.models||[],all=c.stocks||[];
+  const dcounts=c.date_model_counts||{};
   if(!models.length||!all.length){$('#content').innerHTML=head('信号看板','多模型共识 · 共同选中标的')+sigTabs()+card('共识看板',empty('尚未生成模型信号共识；请先在「模型实验室」为每个模型生成信号'));return;}
   const min=CACHE.consMin||2;
   const visible=all.filter(r=>r.votes>=min);
@@ -433,7 +448,11 @@ async function renderConsensusBoard(){
   const chosen=sigCodes().length,allChecked=visible.length>0&&chosen===visible.length;
   let h=head('信号看板 · 共识看板','跨模型共同选中标的 · 票数优先 / 平均排名次之',sigActions(chosen,visible.length));
   h+=sigTabs();
-  h+=`<div class="field" style="max-width:260px"><label>最少共识票数</label><select onchange="setConsensusMin(this.value)">${[1,2,3,4,5,6,7].filter(n=>n<=st.model_count).map(n=>`<option value="${n}" ${n===min?'selected':''}>${n} 票及以上</option>`).join('')}</select><div class="hint">信号日 ${esc(c.date||'—')} · 共 ${st.model_count} 个模型参与${c.multi_model===false?' · 仅有单模型信号，需重训全部模型后形成共识':''}</div></div>`;
+  const dOpts=(c.dates||[]).map(d=>`<option value="${esc(d)}" ${d===c.date?'selected':''}>${esc(d)} · ${dcounts[d]??'—'} 个模型</option>`).join('');
+  h+=`<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:4px">
+    <div class="field" style="max-width:280px;margin:0"><label>共识信号日</label><select onchange="setConsensusDate(this.value)">${dOpts}</select><div class="hint">默认最新信号日 · 可切回历史日期</div></div>
+    <div class="field" style="max-width:260px;margin:0"><label>最少共识票数</label><select onchange="setConsensusMin(this.value)">${[1,2,3,4,5,6,7].filter(n=>n<=st.model_count).map(n=>`<option value="${n}" ${n===min?'selected':''}>${n} 票及以上</option>`).join('')}</select><div class="hint">信号日 ${esc(c.date||'—')} · 共 ${st.model_count} 个模型参与${c.multi_model===false?' · 仅单模型，切回有多模型的历史日期或重训后再看':''}</div></div>
+  </div>`;
   h+='<div class="grid g4">'+[
     ['≥2 票标的',String(st.multi_count||0),C.accent],
     [st.model_count+'/'+st.model_count+' 满票',String(st.perfect_count||0),C.gold],
@@ -533,6 +552,58 @@ async function vTasks(){
   h+=card('执行队列',body,`${tasks.length} 条记录`,'');
   $('#content').innerHTML=h;
 }
+
+/* ---------- per-model retrain strategies + idle scheduler ---------- */
+async function vRetrain(){
+  let p;
+  try{p=await api('/api/retrain/plan');}catch(e){$('#content').innerHTML=head('重训策略与调度','')+card('错误',empty(e.message));return;}
+  const mkt=p.market||{},schemes=p.schemes||{},cfg=p.config||{};
+  const models=p.models||[],queue=p.queue||{},items=queue.items||[];
+  const rec=p.recommended_scheme||'balanced';
+  const regen=(mkt.regime||'—').toUpperCase();
+  let h=head('重训策略与调度','按模型比对 · 多行情预置方案 · 大盘走势推荐 · 空闲自动调度',
+    `<button class="btn" onclick="vRetrain()">刷新比对</button><button class="btn primary" onclick="queueDue()">排队需重训模型 (${p.due_count||0})</button>`);
+  // market recommendation banner
+  h+=`<div class="card" style="margin-bottom:14px;border-color:rgba(79,140,255,.35)"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+    <div style="flex:1;min-width:260px"><div style="font-size:13px;font-weight:650">大盘走势 <span class="pill ${regLabelCls(mkt.regime)}">${esc(regLabel(mkt.regime))}</span> · 推荐方案 <span style="color:var(--accent)">${esc((schemes[rec]||{}).label||rec)}</span></div>
+      <div style="font-size:11px;color:var(--txt3);margin-top:5px">${esc(mkt.note||'—')} · 指数 ${esc(mkt.index||'')} · 区间收益 ${esc(mkt.return_pct??'—')}% · 波动率 ${esc(mkt.volatility??'—')}% · 样本 ${esc(mkt.samples??'—')}</div></div>
+    <div class="field" style="max-width:260px;margin:0"><label>自动方案（auto 模型跟随）</label><select onchange="setAutoScheme(this.value)">${Object.entries(schemes).map(([id,s])=>`<option value="${esc(id)}" ${id===(cfg.auto_scheme||'balanced')?'selected':''}>${esc(s.label)}</option>`).join('')}</select></div>
+    <label style="font-size:11px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="followMkt" ${cfg.follow_market?'checked':''} style="width:auto" onchange="setFollowMarket(this.checked)">跟随大盘推荐</label>
+  </div></div>`;
+  // preset schemes cards
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:14px">';
+  h+=Object.entries(schemes).map(([id,s])=>`<div class="card" style="padding:11px 13px;${id===rec?'border-color:rgba(79,140,255,.5)':''}"><div style="font-size:12.5px;font-weight:650;color:${id===rec?'var(--accent)':'var(--txt)'}">${esc(s.label)}${id===rec?' <span class="pill run" style="margin-left:4px">推荐</span>':''}</div><div style="font-size:10.5px;color:var(--txt3);margin-top:3px">适用：${esc(s.market||'—')}</div><div style="font-size:10.5px;color:var(--txt2);margin-top:6px">${esc(s.description||'')}</div><div style="font-size:10px;color:var(--txt3);margin-top:6px;font-family:var(--mono)">新增≥${esc(s.min_new_days)}日 · IC≥${esc(s.ic_floor)} · 冷却${esc(s.cooldown_days)}天</div></div>`).join('');
+  h+='</div>';
+  // model comparison table
+  const headRow='<th>模型</th><th>方案</th><th class="num">信号日</th><th class="num">落后</th><th class="num">最新IC</th><th>判定</th><th>依据</th>';
+  const body=models.map(m=>{
+    const need=m.needs_retrain;
+    const sel=`<select onchange="setModelStrategy('${esc(m.model_id)}',this.value)" style="font-size:11px;padding:3px 6px"><option value="auto" ${(cfg.model_strategies?.[m.model_id]||'auto')==='auto'?'selected':''}>auto · ${esc((schemes[rec]||{}).label||'')}</option>${Object.entries(schemes).map(([id,s])=>`<option value="${esc(id)}" ${(cfg.model_strategies?.[m.model_id])===id?'selected':''}>${esc(s.label)}</option>`).join('')}</select>`;
+    return `<tr><td>${modelBadge(m.model_id)}</td><td>${sel}</td><td class="num" style="font-family:var(--mono)">${esc(m.signal_date||'—')}</td><td class="num ${m.signal_lag_days>0?'down':''}">${esc(m.signal_lag_days)}</td><td class="num">${fmt(m.latest_ic,4)}</td><td><span class="pill ${need?'run':'ok'}">${need?'需重训':'最新'}</span>${m.cooldown_vetoed?'<div style="font-size:10px;color:var(--txt3);margin-top:2px">冷却跳过</div>':''}</td><td style="font-size:10.5px;color:var(--txt2);max-width:340px;white-space:normal">${esc((m.reasons||[]).join('；')||'—')}</td></tr>`;
+  }).join('');
+  h+=card('模型重训比对',`<div class="tbl-wrap"><table><thead><tr>${headRow}</tr></thead><tbody>${body}</tbody></table></div>`,`数据日 ${esc(p.data_end||'—')} · 信号落后 ≥阈值 或 IC 衰减即需重训 · auto 模型跟随推荐方案`,'按策略判定');
+  // queue
+  const qRows=items.slice().reverse().map(it=>{
+    const st=it.status;const cls=st==='ok'?'ok':st==='failed'?'fail':st==='running'?'run':'run';
+    return `<tr><td style="font-family:var(--mono);font-size:11px">${esc(it.id)}</td><td>${modelBadge(it.model_id)}</td><td>${esc(it.scheme||'')}</td><td><span class="pill ${cls}">${esc(st)}</span></td><td style="font-size:10.5px;color:var(--txt2)">${esc((it.reasons||[]).join('；')||'—')}</td><td style="font-size:10.5px;color:var(--txt3)">${esc(it.created||'')}</td><td>${st==='pending'?`<button class="btn" onclick="cancelQueue('${esc(it.id)}')">取消</button>`:''}</td></tr>`;
+  }).join('');
+  const qState=queue.state||{};
+  h+='<div style="margin-top:16px">'+card('空闲重训调度队列',
+    `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap"><label style="font-size:11px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="schedEnabled" ${qState.enabled?'checked':''} style="width:auto" onchange="toggleScheduler(this.checked)">自动调度（空闲时逐个重训）</label><span class="pill ${qState.enabled?'ok':''}">${qState.enabled?'运行中':'已暂停'}</span><span class="pill">待执行 ${(queue.counts||{}).pending||0}</span><span class="pill run">执行中 ${(queue.counts||{}).running||0}</span><span class="pill ok">完成 ${(queue.counts||{}).ok||0}</span><button class="btn" onclick="tickScheduler()">立即调度一次</button><button class="btn" onclick="clearQueueDone()">清理已完成</button></div>`+
+    (qRows?`<div class="tbl-wrap"><table><thead><tr><th>ID</th><th>模型</th><th>方案</th><th>状态</th><th>依据</th><th>入队时间</th><th></th></tr></thead><tbody>${qRows}</tbody></table></div>`:empty('队列为空 · 点击「排队需重训模型」添加')),
+    `任务中心无其它执行中任务时，调度器自动取出一个待重训模型重训并重算信号；一次只跑一个，避免资源争抢`,'demon')+'</div>';
+  $('#content').innerHTML=h;
+}
+function regLabel(r){return {bull:'上涨趋势',bear:'下跌趋势',range:'震荡',volatile:'高波动',unknown:'未知'}[r]||r||'—';}
+function regLabelCls(r){return r==='bull'?'up':r==='bear'?'fail':r==='volatile'?'run':'ok';}
+async function setAutoScheme(v){try{await post('/api/retrain/strategies',{auto_scheme:v});toast('自动方案已更新','ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function setFollowMarket(v){try{await post('/api/retrain/strategies',{follow_market:v});toast('已更新','ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function setModelStrategy(mid,v){try{await post('/api/retrain/strategies',{model_strategies:{[mid]:v}});toast('模型方案已保存','ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function queueDue(){try{const r=await post('/api/retrain/queue',{only_due:true});toast(`已排队 ${(r.added||[]).length} 个模型${(r.skipped||[]).length?'，跳过 '+(r.skipped||[]).length+' 个已在队列':''}`,'ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function cancelQueue(id){try{await post('/api/retrain/queue/cancel',{id});toast('已取消','ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function clearQueueDone(){try{await post('/api/retrain/queue/clear',{});toast('已清理','ok');vRetrain();}catch(e){toast(e.message,'err');}}
+async function toggleScheduler(v){try{await post('/api/retrain/scheduler',{enabled:v});toast(v?'自动调度已开启':'自动调度已暂停','ok');}catch(e){toast(e.message,'err');}}
+async function tickScheduler(){try{const r=await post('/api/retrain/scheduler',{tick:true});toast(r.started?`已调度 ${r.started.model_id}`:'当前无空闲或无待执行任务','ok');vRetrain();}catch(e){toast(e.message,'err');}}
 
 async function vSettings(){
   const [r,pol]=await Promise.all([api('/api/retrain'),api('/api/policy')]);
@@ -849,7 +920,7 @@ async function vModellab(){
   $('#content').innerHTML=h;
 }
 
-const VIEWS={overview:['总览仪表盘',vOverview],backtest:['回测分析',vBacktest],tuning:['调训对比',vTuning],walkforward:['滚动验证',vWalkforward],signals:['信号看板',vSignals],live:['实时交易',vLive],modellab:['模型实验室',vModellab],data:['数据管理',vData],tasks:['任务中心',vTasks],settings:['重训策略',vSettings]};
+const VIEWS={overview:['总览仪表盘',vOverview],backtest:['回测分析',vBacktest],tuning:['调训对比',vTuning],walkforward:['滚动验证',vWalkforward],signals:['信号看板',vSignals],live:['实时交易',vLive],modellab:['模型实验室',vModellab],data:['数据管理',vData],tasks:['任务中心',vTasks],retrain:['重训调度',vRetrain],settings:['重训策略',vSettings]};
 function go(v){CURRENT=v;$('#crumb').textContent=VIEWS[v][0];$$('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.view===v));$('#content').innerHTML='<div class="empty"><span class="spin"></span><div style="margin-top:12px">加载中…</div></div>';VIEWS[v][1]().catch(e=>{$('#content').innerHTML=empty('加载失败：'+esc(e.message));});$('#content').scrollTop=0;updateBadge();}
 async function launch(kind,params){
   try{const t=await post('/api/tasks',{kind,params});toast('任务已启动：'+kind+' ('+t.id.slice(0,8)+')','ok');go('tasks');}catch(e){toast(e.message,'err');}

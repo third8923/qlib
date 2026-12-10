@@ -70,6 +70,7 @@ a_share/walkforward_logs/
 a_share/model_logs/
 a_share/retrain_history.jsonl
 a_share/retrain_status.md
+a_share/retrain_queue.json
 a_share/tuning_results.csv
 a_share/walkforward_results.csv
 a_share/model_runs.csv

@@ -65,23 +65,37 @@ def _find_signal(file: str | None) -> dict[str, Any]:
     single-model watchlist is only used when the caller explicitly names it.
     """
     if not file or file == CONSENSUS_KEY:
+        # The board's default is the newest signal day, which during a partial
+        # retrain can hold only one model.  Articles must describe a *real*
+        # cross-model consensus, so if the newest day is not usable walk the
+        # available dates newest-first and pick the first qualifying board.
+        def _qualify(candidate: dict[str, Any]) -> list[dict[str, Any]]:
+            if len(candidate.get("model_ids", [])) < 2 or candidate.get("multi_model") is False:
+                return []
+            return [r for r in candidate.get("stocks", [])
+                    if int(r.get("votes") or 0) >= 2]
+
         board = d.consensus()
-        all_rows = board.get("stocks", [])
-        if not all_rows:
-            raise ValueError("尚未生成模型共识信号")
-        model_count = len(board.get("model_ids", []))
-        if model_count < 2 or board.get("multi_model") is False:
-            raise ValueError("最新信号日只有单模型信号，尚未形成多模型共识；请先重训全部模型")
-        # "共识" means at least two independent models picked the same name.
-        rows = [r for r in all_rows if int(r.get("votes") or 0) >= 2]
+        rows = _qualify(board)
         if not rows:
-            raise ValueError("最新信号日没有多模型共同入选的标的，暂不能生成共识文章")
+            for day in board.get("dates") or []:
+                if day == board.get("date"):
+                    continue
+                candidate = d.consensus(day)
+                found = _qualify(candidate)
+                if found:
+                    board, rows = candidate, found
+                    break
+        if not rows:
+            if board.get("multi_model") is False or len(board.get("model_ids", [])) < 2:
+                raise ValueError("最新信号日只有单模型信号，尚未形成多模型共识；请先重训全部模型")
+            raise ValueError("尚无多模型共同入选的信号，无法生成共识文章")
         return {
             "file": CONSENSUS_KEY,
             "date": board.get("date", ""),
             "count": len(rows),
             "rows": rows,
-            "model_count": model_count,
+            "model_count": len(board.get("model_ids", [])),
             "profile_date": rows[0].get("snapshot_date", ""),
         }
     if file == DAY_KEY or (isinstance(file, str) and file.startswith(DAY_KEY + "@")):

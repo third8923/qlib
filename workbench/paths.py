@@ -22,6 +22,8 @@ RETRAIN_STATE = core_paths.RETRAIN_STATE
 RETRAIN_HISTORY = core_paths.RETRAIN_HISTORY
 RETRAIN_STATUS = core_paths.RETRAIN_STATUS
 POLICY = core_paths.RETRAIN_POLICY
+RETRAIN_STRATEGIES = core_paths.RETRAIN_STRATEGIES
+RETRAIN_QUEUE = core_paths.RETRAIN_QUEUE
 SIGNALS_DIR = core_paths.SIGNALS_DIR
 # The log panel has always shown the tuning and walk-forward logs only; model-lab
 # logs live in their own directory and stay out of it so the payload is stable.

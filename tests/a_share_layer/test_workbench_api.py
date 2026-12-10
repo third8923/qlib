@@ -69,6 +69,8 @@ def app_client(tmp_path: Path, monkeypatch):
         "A_SHARE_DIR": a_share,
         "CONFIG_DIR": a_share / "config",
         "RETRAIN_POLICY": a_share / "config" / "retrain_policy.yaml",
+        "RETRAIN_STRATEGIES": a_share / "config" / "retrain_strategies.yaml",
+        "RETRAIN_QUEUE": a_share / "retrain_queue.json",
         "GEN_DIR": a_share / "config" / "generated",
         "MODEL_GEN_DIR": a_share / "config" / "generated" / "models",
         "WALKFORWARD_GEN_DIR": a_share / "config" / "walkforward",
@@ -100,6 +102,8 @@ def app_client(tmp_path: Path, monkeypatch):
         "MODEL_RUNS": a_share / "model_runs.csv",
         "MODEL_SIGNAL_INDEX": a_share / "model_signal_index.csv",
         "POLICY": a_share / "config" / "retrain_policy.yaml",
+        "RETRAIN_STRATEGIES": a_share / "config" / "retrain_strategies.yaml",
+        "RETRAIN_QUEUE": a_share / "retrain_queue.json",
         "SIGNALS_DIR": a_share / "signals",
         "LOG_DIRS": [a_share / "tuning_logs", a_share / "walkforward_logs"],
         "RETRAIN_STATE": a_share / "retrain_state.json",
@@ -117,9 +121,12 @@ def app_client(tmp_path: Path, monkeypatch):
     # reload them so module-level constants pick up the patched values.
     import importlib
 
-    from workbench.api import data, exports, packs, runner
+    from workbench.api import data, exports, packs, runner, scheduler
+    from a_share import retrain_planner
+    from workbench.api import retrain_planner_api
 
-    for module in (data, exports, packs, runner):
+    for module in (data, exports, packs, runner, scheduler,
+                   retrain_planner, retrain_planner_api):
         importlib.reload(module)
     import workbench.app as app_module
 
@@ -138,6 +145,8 @@ def test_index_page_renders(app_client):
     "/api/signals", "/api/signals/consensus", "/api/signals/day",
     "/api/models", "/api/model/runs", "/api/model/signal-runs",
     "/api/model/signals", "/api/data/status", "/api/retrain",
+    "/api/retrain/plan", "/api/retrain/strategies", "/api/retrain/queue",
+    "/api/retrain/scheduler",
     "/api/logs", "/api/tasks", "/api/packs", "/api/policy",
 ])
 def test_read_endpoints_return_200(app_client, endpoint):
@@ -297,6 +306,8 @@ def test_pack_download_blocks_path_traversal(app_client):
      ["-m", "a_share.refresh_signals", "--topk", "30"]),
     ({"kind": "refresh_signals", "params": {"end": "2026-12-09", "topk": 30}},
      ["-m", "a_share.refresh_signals", "--end", "2026-12-09", "--topk", "30"]),
+    ({"kind": "generate_signals", "params": {"topk": 30}},
+     ["-m", "a_share.model_signals", "generate", "--all", "--topk", "30"]),
     ({"kind": "tune", "params": {"variants": "a,b"}},
      ["-m", "a_share.tune", "--variants", "a,b", "--run"]),
 ])

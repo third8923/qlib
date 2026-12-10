@@ -26,7 +26,7 @@ from workbench.api import data as d
 from workbench.api import exports as ex
 from workbench.api import live as lv
 from workbench.api import models as m
-from workbench.api import packs, runner
+from workbench.api import packs, retrain_planner_api, runner, scheduler
 
 #: Status codes for the exception types the services raise.
 _ERROR_STATUS: dict[type[Exception], int] = {
@@ -305,6 +305,54 @@ def create_app() -> Flask:
             return jsonify({"error": "pack not found"}), 404
         return send_file(path, as_attachment=True, download_name=safe)
 
+    # ---- per-model retrain strategies + idle scheduler ------------------
+    @app.route("/api/retrain/plan")
+    def api_retrain_plan():
+        return jsonify(retrain_planner_api.plan())
+
+    @app.route("/api/retrain/strategies", methods=["GET", "POST"])
+    def api_retrain_strategies():
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                cfg = retrain_planner_api.save_strategies(body)
+                return jsonify({"status": "saved", "config": cfg})
+            except Exception as exc:  # noqa: BLE001
+                return _fail(exc)
+        return jsonify(retrain_planner_api.strategies())
+
+    @app.route("/api/retrain/queue", methods=["GET", "POST"])
+    def api_retrain_queue():
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                return jsonify(retrain_planner_api.enqueue(body))
+            except Exception as exc:  # noqa: BLE001
+                return _fail(exc)
+        return jsonify(scheduler.list_queue())
+
+    @app.route("/api/retrain/queue/cancel", methods=["POST"])
+    def api_retrain_queue_cancel():
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify(scheduler.cancel(str(body.get("id", ""))))
+        except Exception as exc:  # noqa: BLE001
+            return _fail(exc)
+
+    @app.route("/api/retrain/queue/clear", methods=["POST"])
+    def api_retrain_queue_clear():
+        return jsonify(scheduler.clear_done())
+
+    @app.route("/api/retrain/scheduler", methods=["GET", "POST"])
+    def api_retrain_scheduler():
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "enabled" in body:
+                return jsonify(scheduler.set_enabled(bool(body["enabled"])))
+            if body.get("tick"):
+                return jsonify(scheduler.tick())
+        return jsonify(scheduler.list_queue()["state"])
+
     # ---- retrain policy -------------------------------------------------
     @app.route("/api/policy", methods=["GET", "POST"])
     def api_policy():
@@ -342,6 +390,7 @@ def main() -> None:
     args = parser.parse_args()
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(f"http://{args.host}:{args.port}")).start()
+    scheduler.start()
     print(f"qlib A-share Workbench -> http://{args.host}:{args.port}")
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
 

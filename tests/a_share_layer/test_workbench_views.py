@@ -126,8 +126,9 @@ def test_consensus_counts_only_real_models(signal_env):
     assert all(s["votes"] == 2 for s in cons["stocks"])
 
 
-def test_consensus_skips_a_single_model_partial_refresh(signal_env):
-    """A lone model on a newer day must not create a fake one-vote consensus."""
+def test_consensus_defaults_to_newest_signal_day_with_date_switch(signal_env):
+    """The board opens on the newest signal day even mid-retrain, and exposes
+    per-date model counts + every earlier day so the UI can offer a switcher."""
     sig_dir, index = signal_env
     (sig_dir / "lgbm_alpha158_2026-12-10.csv").write_text(
         "\ufeffrank,date,instrument,code,name,score,$close,$change\n"
@@ -139,13 +140,17 @@ def test_consensus_skips_a_single_model_partial_refresh(signal_env):
                                  "", "2026-12-10", "30", "800",
                                  "lgbm_alpha158_2026-12-10.csv", "0.9", "1"])
     cons = d.consensus()
-    assert cons["date"] == "2026-12-04"
-    assert cons["model_ids"] == ["lgbm_alpha158", "xgb_alpha158"]
-    assert "2026-12-10" in cons["dates"]
-    # An explicit date is still available for inspection.
-    forced = d.consensus("2026-12-10")
-    assert forced["model_ids"] == ["lgbm_alpha158"]
-    assert forced["multi_model"] is False
+    # Newest day wins by default, with an honest single-model flag.
+    assert cons["date"] == "2026-12-10"
+    assert cons["model_ids"] == ["lgbm_alpha158"]
+    assert cons["multi_model"] is False
+    assert "2026-12-04" in cons["dates"]
+    assert cons["date_model_counts"]["2026-12-10"] == 1
+    assert cons["date_model_counts"]["2026-12-04"] == 2
+    # An earlier, fuller day is still reachable through the date switcher.
+    forced = d.consensus("2026-12-04")
+    assert forced["model_ids"] == ["lgbm_alpha158", "xgb_alpha158"]
+    assert forced["multi_model"] is True
 
 
 def test_duplicate_index_rows_use_the_newest_timestamp(signal_env):
