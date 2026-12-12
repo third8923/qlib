@@ -134,7 +134,7 @@ async function vOverview(){
   h+=card('快捷操作',`<div class="grid g4">
     ${quick('运行基准回测','benchmark_latest.yaml','benchmark',{})}
     ${quick('季度重训','2026Q4 实盘折','walkforward',{quarter:'2026Q4'})}
-    ${quick('生成最新信号','复用现有模型 · 不重训','generate_signals',{topk:30})}
+    ${quick('增量打分到最新日','复用已训练模型 · 不重训','incremental_score',{topk:30})}
     <div class="card" style="cursor:pointer;min-height:88px" onclick="go('retrain')"><div style="font-size:13px;font-weight:650">重训调度</div><div style="font-size:11px;color:var(--txt3);margin-top:5px;font-family:var(--mono)">策略比对 · 空闲自动重训</div><div style="margin-top:10px;color:var(--accent);font-size:11px">打开面板 →</div></div>
   </div>`);
   $('#content').innerHTML=h;
@@ -379,14 +379,21 @@ async function renderDayBoard(sigs){
   h+=`<div class="card" style="margin-bottom:14px;${lag?'border-color:rgba(233,185,73,.42)':''}"><div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
     <div style="flex:1;min-width:280px">
       <div style="font-size:13px;font-weight:650">信号日 <span style="font-family:var(--mono);color:var(--accent)">${esc(date)}</span> · 数据日 <span style="font-family:var(--mono);color:var(--txt)">${esc(day.data_date||'—')}</span></div>
-      <div style="font-size:11px;color:var(--txt3);margin-top:5px">${lag?`信号日落后数据日；模型预测止于该日，需重训后才会出现更新信号。`:'信号日与数据集同步。'}</div>
+      <div style="font-size:11px;color:var(--txt3);margin-top:5px">${lag?`信号日落后数据日；「增量打分」可将 4 个树/线性模型推进到 ${esc(day.data_date)}（不重训），3 个时序模型需全量重训。`:'信号日与数据集同步。'}</div>
     </div>
     <div class="field" style="max-width:280px;margin:0"><label>信号日期</label><select onchange="setSigDate(this.value)">${day.dates.map(d=>`<option value="${esc(d)}" ${d===date?'selected':''}>${esc(d)}</option>`).join('')}</select></div>
     <div style="display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap">
-      <button class="btn primary" onclick="launch('generate_signals',{topk:30})" title="用现有模型产物快速重建所有信号，不重训（秒级）">生成最新信号</button>
+      ${lag
+        ? `<button class="btn primary" onclick="if(confirm('复用已训练模型与处理器，只对新日期 ${esc(day.data_date)} 打分并出票（不重训，约几分钟/模型），确定继续？'))launch('incremental_score',{topk:30})" title="加载已存模型+已fit处理器，只算新日期特征并打分，不重新训练（推荐）">增量打分到 ${esc(day.data_date)}（不重训）</button>
+           <button class="btn" onclick="if(confirm('将重新训练全部 7 个模型到 ${esc(day.data_date)}，GPU 神经模型可能数十分钟，确定继续？'))launch('refresh_signals',{topk:30})" title="全量重训所有模型到最新数据日再出票，耗时较长">全量重训并生成</button>
+           <button class="btn" onclick="launch('generate_signals',{topk:30})" title="仅用已有 pred.pkl 重新出票，不重训，日期仍是 ${esc(date)}">仅重建快照</button>`
+        : `<button class="btn primary" onclick="launch('generate_signals',{topk:30})" title="用现有模型产物快速重建所有信号，不重训（秒级）">生成最新信号</button>
+           <button class="btn" onclick="if(confirm('复用已训练模型对最新数据日 ${esc(day.data_date)} 增量打分，确定继续？'))launch('incremental_score',{topk:30})" title="对最新数据日增量打分（不重训）">增量打分到 ${esc(day.data_date)}</button>`}
       <button class="btn" onclick="go('retrain')" title="按重训策略比对各模型，将需重训者排队到空闲调度器">重训策略与调度</button>
     </div>
-  </div><div style="font-size:11px;color:var(--txt3);margin-top:8px">生成信号只重算出票（快）；重训由「重训策略与调度」按策略比对后排队，在任务中心空闲时自动完成，互不阻塞。</div></div>`;
+  </div><div style="font-size:11px;color:var(--txt3);margin-top:8px">${lag
+    ? `信号日期来自模型预测（pred.pkl）。<b>增量打分</b>复用已训练模型，只重算新日期并打分（分钟级），适用于 LightGBM/XGBoost/CatBoost/Ridge 四个截面模型；GRU/Transformer/MGT-DEE 用 5 日未来标签，最新日窗口不可用，仍需<b>全量重训</b>（神经模型数十分钟）。「仅重建快照」只重算出票、不改变日期。`
+    : '增量打分复用现有模型对新日期打分（不重训）；全量重训由「重训策略与调度」按策略比对后排队。'}</div></div>`;
   h+='<div class="grid g4">'+[
     ['全部标的',String(st.stock_count||0),C.accent],['参与模型',String(st.model_count||0),C.cyan],
     ['满票标的',String(st.perfect_count||0),C.gold],['平均票数',fmt(st.avg_votes,2),C.up],

@@ -308,6 +308,11 @@ def test_pack_download_blocks_path_traversal(app_client):
      ["-m", "a_share.refresh_signals", "--end", "2026-12-09", "--topk", "30"]),
     ({"kind": "generate_signals", "params": {"topk": 30}},
      ["-m", "a_share.model_signals", "generate", "--all", "--topk", "30"]),
+    ({"kind": "incremental_score", "params": {"topk": 30}},
+     ["-m", "a_share.score_incremental", "--topk", "30"]),
+    ({"kind": "incremental_score", "params": {"end": "2026-12-11", "topk": 30, "models": "lgbm_alpha158,xgb_alpha158"}},
+     ["-m", "a_share.score_incremental", "--end", "2026-12-11", "--topk", "30",
+      "--models", "lgbm_alpha158,xgb_alpha158"]),
     ({"kind": "tune", "params": {"variants": "a,b"}},
      ["-m", "a_share.tune", "--variants", "a,b", "--run"]),
 ])

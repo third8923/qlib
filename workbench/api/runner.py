@@ -224,6 +224,16 @@ def _generate_signals_command(params: dict[str, Any]) -> list[str]:
     return cmd
 
 
+def _incremental_score_command(params: dict[str, Any]) -> list[str]:
+    """Re-score the latest data date with saved models, no retraining."""
+    cmd = ["-m", "a_share.score_incremental"]
+    for key in ("end", "topk", "models"):
+        cmd += _flag(params.get(key), f"--{key}")
+    if params.get("dry_run"):
+        cmd.append("--dry-run")
+    return cmd
+
+
 def _tune_command(params: dict[str, Any]) -> list[str]:
     return ["-m", "a_share.tune", "--variants", str(params.get("variants", "")), "--run"]
 
@@ -246,6 +256,7 @@ _COMMAND_BUILDERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "full_calibrate": _full_calibrate_command,
     "refresh_signals": _refresh_signals_command,
     "generate_signals": _generate_signals_command,
+    "incremental_score": _incremental_score_command,
     "tune": _tune_command,
     "live_scan": _live_scan_command,
 }
